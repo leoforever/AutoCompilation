@@ -149,7 +149,7 @@ dh_installdocs: error: chmod -R u\+rw,go=rX debian/lintian/usr/share/doc returne
 tar: ./usr/bin/lintian: Cannot change mode to rwxr-xr-x: Operation not permitted
 ```
 
-根因：本机内核未放行 `AT_SYMLINK_NOFOLLOW` 的 `fchmodat` 与 `fchmodat2`；单条 `chmod` 可成功，递归 `chmod -R` 会失败。
+根因：本机内核未放行 `AT_SYMLINK_NOFOLLOW` 的 `fchmodat` 与 `fchmodat2`；单条 `chmod` 可成功，递归 `chmod -R` 会失败。 机制总纲、三步鉴别与 epm-deb 死穴见 **generic/container-fperm-epm**。
 
 规避：显式使用：
 

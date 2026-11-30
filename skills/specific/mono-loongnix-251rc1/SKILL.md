@@ -225,7 +225,8 @@ fakeroot dpkg -x mono-runtime_6.13.0-1_loong64.deb /tmp/mono-run
 fakeroot dpkg -x mono-devel_6.13.0-1_loong64.deb /tmp/mono-devel
 ```
 
-本次记录中验证脚本采用 `fakeroot dpkg -x`，用于规避 `fchmodat` 权限问题。
+本次记录中验证脚本采用 `fakeroot dpkg -x`，用于规避 `fchmodat` 权限问题
+（通用机理与三步鉴别见 generic/container-fperm-epm）。
 
 2. **导入 / 加载**
 

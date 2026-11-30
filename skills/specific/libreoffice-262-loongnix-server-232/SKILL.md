@@ -9,6 +9,8 @@ description: |
   rpmbuild 卡 check-desktop-files、soffice --version 探 JDK、152 个外部 tarball 预取、
   libreoffice rpm 装完找不到 soffice.bin。换大版本（25.x/26.8+/7.x 老式命名）
   先重读"版本矩阵"节，补丁分版本钉/环境钉两类勿整块 apply。
+  ⚠ 本篇仅 rpm 路线（23.2/kylin/openEuler 等）；deb 系统（loongnix-25）用姊妹篇
+  libreoffice-262-loongnix-251-deb——尤其 --disable-scripting 在 deb 路线会炸。
 ---
 
 # LibreOffice 26.2.7.3 @ Loongnix Server 23.2（实测 T-20261126093044-BB20F2，success，验证 9/9，全程 2h50m）
