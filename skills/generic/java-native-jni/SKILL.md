@@ -87,6 +87,9 @@ binfmt 空 + 构建要取 `protoc/...-linux-x86_64.exe` 类坐标 → 必走本�
 
 ## 附：Loongnix 23.2 系统 maven 包自带缺陷
 
+> 仅 loongnix 23.2 系 dnf 打包缺陷触发（deb 系 maven 包无此占位符问题）；
+> 本附录之外全文方法与包格式无关。
+
 `dnf install maven` 后 `mvn -v` 报
 `/usr/bin/mvn: line 38: /etc/java/maven@{maven_version_suffix}.conf: No such file or directory`
 ——该发行版打包时启动脚本占位符没替换。别改系统包：取 apache-maven 官方

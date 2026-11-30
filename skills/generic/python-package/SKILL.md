@@ -58,6 +58,12 @@ dnf install -y mysql-devel python3-devel gcc
 dnf install -y openssl-devel zlib-devel libffi-devel
 ```
 
+deb 系（loongnix-25 等）对应包名换算：postgresql-devel→
+`postgresql-server-dev-all`、mysql-devel→`default-libmysqlclient-dev`、
+python3-devel→`python3-dev`、openssl-devel→`libssl-dev`、
+zlib-devel→`zlib1g-dev`、libffi-devel→`libffi-dev`、gcc→`build-essential`；
+坑 1/2/3 节同理换名，方法学（pg_config/PYTHON_CFLAGS 定址思路）两边通用。
+
 ## 构建步骤
 
 ### 1. 检测项目结构
