@@ -49,6 +49,18 @@ description: |
 
 ## 已知限制
 <!-- 关闭的特性、未做的优化、依赖的外部条件、仅适配特定版本等 -->
+
+## 交付纪律（12-01 两单 CPython 案升标准）
+- **构建配方随产物交付**：凡走 spec/dpkg-buildpackage 出的包，
+  配方本体（python3.13.spec 这类）必须同进 /work/output——
+  F9F337/0F81A1 两单均自发做到并验证"交付 spec 与出包 spec
+  diff 一致"，升为强制；同族软件下次 = cp 配方改版本号。
+- **语言运行时类（自构建 python/node/go）双形态交付**：
+  本系统 rpm/deb + 全树 tar.gz（prefix=/usr/local 解压即用）——
+  跨系统可用性的唯一便携形态；F9F337 已验双形态各自装起可用。
+- 工具链件 meta.json 必填 glibc_required（全 ELF objdump -p 的
+  GLIBC_x.y 最大值）、NEEDED 库清单、abi tag——货架配给与用户
+  "能不能拿去别的系统用"的身份证（F9F337 的 15 行探测现成）。
 ```
 
 ## 篇幅要求

@@ -893,7 +893,9 @@ archive:包指纹）是出身硬证：复用前对一下来源与版本——git
 拿本项目 requirements 的 pin 对照构建上下文列（底库/glibc/python 版本）选件，别抓第一条。
 你新编出的可复用产物（binary/tgz/whl/rpm/so 等白名单成品；config.mk 类配置文件、
 验证临时物、日志、脚本不放），收尾前 cp 进 /work/cache_out/。**每个放进来的文件
-都要单独配一个同名 <产物文件名>.meta.json**——放 lsxdemo 就配 lsxdemo.meta.json；
+都要单独配一个同名 <产物文件名>.meta.json**——文件名带全扩展名：放
+lsxdemo-1.0.lns23.rpm 就配 lsxdemo-1.0.lns23.rpm.meta.json（平台也兼容
+剥扩展名的 lsxdemo-1.0.lns23.meta.json，但按前者写最稳）；
 按软件名合写一份（如 lsx.meta.json）对不上文件号，会整批按"缺 meta"拒收。
 meta 内容照抄这个完整例子改值
 （python3 -c 或 write_file 都行；**toolchain 为空的 meta 必被平台拒收**）：
@@ -957,7 +959,8 @@ whl/node/纯脚本包可省 RUN.md（自带依赖声明）；ELF 类（binary/so
 ① 验证脚本必须输出一行机读结果：`RESULT pass=<N> fail=<M>`。首次 fail=0 = 验证通过，
    立即归档 + 写 BUILD_NOTES 收尾；之后禁止以任何理由重写验证脚本或重跑（包括怀疑测试
    "不够真"）——有疑义写进 NOTES"已知限制"节。（教训：两次全绿后推翻考卷重做，白烧 6-15min）
-② 出现 FAIL 才允许修复重跑，且 ≤1 轮；第二轮仍 FAIL → 失败项如实记 NOTES，收尾不无限追。
+② 出现 FAIL 才允许修复重跑，且 ≤1 轮（夹具断言写错而功能通的 FAIL 同样计入这
+   1 轮预算，第二轮仍 FAIL → 失败项如实记 NOTES，收尾不无限追）。
 ③ 验证脚本自身报错（夹具/PATH/chroot/envdir 语义类）≠产品缺陷：同一夹具问题最多修 1 次，
    修不好把该检查项降级为"已知限制"，继续下一项。
 ④ 三件套之外的深度测试冲动：写进 NOTES"建议深挖项"（一行一条，带命令示例），本轮不执行。

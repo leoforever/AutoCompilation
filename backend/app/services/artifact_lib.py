@@ -251,6 +251,13 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
             rejects.append(f"{rel}: 单件 {size // (1024 * 1024)}MB 超上限")
             continue
         meta = read_meta(f.with_name(f.name + ".meta.json"))
+        if meta is None:
+            # 容错（12-01 0F81A1 案）：agent 按"去扩展名"心智写 meta
+            # （foo.lns23.loongarch64.rpm → 写成 …loongarch64.meta.json），
+            # 且旧 prompt 例子 "放 lsxdemo 就配 lsxdemo.meta.json" 无扩展名
+            # 反向印证了该心智——全名找不到时按剥扩展名兜底再找一次；
+            # 仍无=按原样拒收（拒因文案不变）。
+            meta = read_meta(f.with_name(f.stem + ".meta.json"))
         ok, why, tc = check_meta(meta, kind)
         if not ok:
             rejects.append(f"{rel}: {why}")

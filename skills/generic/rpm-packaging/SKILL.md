@@ -108,6 +108,31 @@ rpm -q --whatprovides 'libc.so.6(GLIBC_2.36)(64bit)'
 - openEuler 24.03 系：`audit-libs-devel` 不存在，包名 **`audit-devel`**
   （Loongnix Server 23.x 用 audit-libs-devel）；dnf 报 No match 先互为镜像找一遍。
 
+## Loongnix BRP 双雷：shebang 改写与自构建解释器（12-01 两单 CPython 对照实锤）
+
+自构建新版语言运行时（python/node/go 类）进 loongnix rpm，`brp-mangle-shebangs`
+必撞两件事（openEuler 无此 BRP，别白防）：
+1. **abort**：stdlib/test/pip vendor 里天然有 `#!/usr/bin/env python` 裸
+   shebang（rot_13.py、test_lib2to3/data/*、distro.py 等），BRP 判
+   `*** ERROR: ambiguous python shebang` 直接 abort %install。
+2. **改写反而造毒**（12-01 python-3.13 单实锤）：BRP 把 `env python3`
+   改写成 `#!/usr/bin/python3` = 指向**宿主系统解释器**（如 3.11），
+   对自构建运行时是破坏动作；且 findrequires 会把这些 shebang 抽成
+   `Requires: /usr/local/bin/python`（包内不提供裸名，PEP 394）——
+   出包后 `rpm -qp --requires` 见不可满足依赖，根源就是它。
+
+策略两案（12-01 F9F337 vs 0F81A1 同雷不同拆，均有实测背书）：
+- **首选（新证据）**：整条关死 `%global __brp_mangle_shebangs %{nil}`——
+  shebang 保持 env 形态后 requires 毒也自然消失，0F81A1 的
+  smoke spec（+1430s 90 秒验通 %install/%files/BRP 链）+ 正式 spec
+  双份交付，requires 干净。
+- 保守：`%global __brp_mangle_shebangs_exclude '(路径正则)'` 点名放行
+  （F9F337 用此法出包成功，但 requires_exclude + 自声明 Provides
+  还得配套补）。
+- 通用前置动作：改完 spec 先跑 **smoke spec 快验**（%build 换 ln -s
+  已建树，见"快速迭代打包"节），90 秒验 BRP 链，别拿 40 分钟全量
+  rpmbuild 试错。
+
 ## Loongnix 特有 BRP：check-desktop-files（11-26 libreoffice 案实测）
 Loongnix 的 `/usr/lib/rpm/loongnix/macros` 在 `%__os_install_post` 挂了自家
 `check-desktop-files`（Fedora/openEuler 没有这条），对 buildroot 里的 .desktop 直接跑
@@ -124,3 +149,8 @@ openEuler 上无此坑，别白加。
 - 不为消 debuginfo 报错去装 gdb（改 spec 一行 vs 动镜像）；
 - 不手改 /etc/rpm/macros.* 系统文件（--define 传参即可，改镜像会漂）；
 - 不在 rpmbuild 前省 `make clean`（残留 .o 会混进 debug 列表报怪错）。
+- ⚠ 12-01 复核勘误：loongnix 镜像 `/etc/rpm/macros.image-language-conf`
+  的 `Macro %_install_langs has empty body` 是**固有伴随噪音**——rc=0
+  的成功构建日志里照样每次 rpm 子进程刷一遍（F9F337 成功轮实证）。
+  `%global`/`--define` 都消不干净、也不拦构建，别为它调试、别动 /etc；
+  %install 真死因去看它旁边的 BRP ERROR 行（shebang 双雷/桌面检查）。

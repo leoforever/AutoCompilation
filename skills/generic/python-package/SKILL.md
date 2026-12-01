@@ -7,6 +7,11 @@ allowed-tools: [execute, read_file]
 
 ## 简要场景
 
+> 在龙芯镜像内自构建 CPython 本体（非 pip 打项目包）并出 rpm：
+> BRP shebang 双雷与 smoke 快验见 generic/rpm-packaging
+> 『Loongnix BRP 双雷』节（12-01 F9F337/0F81A1 两单实测，
+> 成品 spec 在货架 python3.13 件旁随交付）；deb 侧无等效 BRP，未实测。
+
 在龙芯 LoongArch64 系统上编译 Python 项目，生成可安装的 wheel 包（`.whl`）和/或源码包（`.tar.gz`）。适用于：
 - 纯 Python 项目（无 C 扩展）
 - 带 C/C++ 扩展的项目（如 psycopg2、cryptography、numpy）
