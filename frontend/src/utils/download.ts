@@ -1,3 +1,5 @@
+import { getAuthToken } from './authToken'
+
 // 产物下载单源（11-16）：fetch 流式收包 + 进度回调 + 后端展示名
 // Tasks/Workbench 两处共用——此前各页自拼名/自收 blob 是同款双源病
 export async function fetchArtifactDownload(
@@ -5,7 +7,8 @@ export async function fetchArtifactDownload(
   fallbackName: string,
   onProgress?: (pct: number, recvBytes: number) => void,
 ): Promise<{ blob: Blob; name: string }> {
-  const token = localStorage.getItem('token') || ''
+  const token = getAuthToken()   // 12-02 修复：曾裸读 localStorage，
+                                 // "记住我"不勾=token 在 sessionStorage → 下载 401
   const r = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
   if (!r.ok) {
     // 后端人话透传（410 历史清理/404 无产物），别只剩 "HTTP 410" 天书
