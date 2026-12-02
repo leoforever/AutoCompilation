@@ -9,7 +9,7 @@ routes/admin.py（require_admin）。安全边界在服务端 SQL 层钉死，�
 """
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -85,6 +85,7 @@ async def public_list_artifacts(
 @router.get("/{artifact_db_id}/download")
 async def public_download_artifact(
     artifact_db_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -111,6 +112,13 @@ async def public_download_artifact(
     from datetime import datetime as _dt
     row.dl_count = (row.dl_count or 0) + 1
     row.dl_last_at = _dt.utcnow()
+    # 下载留痕（12-02 用户拍板：产物下载入审计；口径修正 11-02"读不录"
+    # 一刀切——日志阅读仍不录，交付动作必录）
+    from app.services.audit import log_audit
+    log_audit(db, user_id=current_user.user_id, action="artifact_downloaded",
+              target_type="artifact", target_id=row.id, target_key=row.name,
+              details=f"norm={row.name_norm} src_task={row.source_task_id or ''}",
+              request=request)
     db.commit()
     return FileResponse(str(fp), filename=fname, media_type="application/octet-stream")
 
@@ -118,12 +126,13 @@ async def public_download_artifact(
 @router.post("/batch-download")
 async def batch_download_artifacts(
     body: ArtifactBatchRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """按来源批量下载在架件 → tar.gz（附 manifest 行带 sha256，收方对账用）。
     语义（11-06 拍板）：≤2GB 否则拒分批；逐件三闸预检，任一不合格整单拒（不出半包）；
-    读型交付不入审计（同单件下载口径，拍板3）；打包 to_thread 不冻事件循环（.209 教训）。
+    批量交付同样留痕（12-02 口径=产物交付必录）；打包 to_thread 不冻事件循环（.209 教训）。
     ⚠ 路由声明顺序：无 /{id} 冲突（batch-download 在动态段之前注册同名单件规则一致惯例）。"""
     import asyncio as _aio
     import os as _os
@@ -172,10 +181,16 @@ async def batch_download_artifacts(
     path = await _aio.to_thread(_pack)
     # 人气账（11-25）：整包已成形即将发出=包内每件各记 1 次（同事务）
     from datetime import datetime as _dt
+    from app.services.audit import log_audit
     _now = _dt.utcnow()
     for _r, _f in rows:
         _r.dl_count = (_r.dl_count or 0) + 1
         _r.dl_last_at = _now
+    # 批量交付留痕（12-02 口径）：一条批量审计 + 逐件计数（明细见包内 manifest）
+    log_audit(db, user_id=current_user.user_id, action="artifact_batch_downloaded",
+              target_type="artifact", target_key=f"batch-{len(rows)}items",
+              details="; ".join((r.name or "")[:40] for r, _f in rows[:10]),
+              request=request)
     db.commit()
     fname = f"shelf-batch-{len(rows)}items.tar.gz"
     return _fr_with_cleanup(path, fname)

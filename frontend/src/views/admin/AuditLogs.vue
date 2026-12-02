@@ -82,9 +82,12 @@ function fmtAuditTime(s0: string) {
   return s0 ? fmtDateTime(s0, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'
 }
 const ACTION_LABELS: Record<string, string> = {
-  login_failed: '登录失败', login_success: '登录', user_register: '注册', password_changed: '改密',
+  login_failed: '登录失败', login_success: '登录', user_register: '注册',
+  user_register_submit: '注册申请', disclaimer_accepted: '免责签字',
+  user_approved: '注册通过', user_rejected: '注册驳回', password_changed: '改密',
   task_submit: '提交编译', task_cancel: '取消任务', task_retry: '重试任务',
-  artifact_downloaded: '下载产物', log_downloaded: '下载日志',
+  artifact_downloaded: '下载产物', artifact_batch_downloaded: '批量下载产物',
+  artifact_bundle_downloaded: '下载任务产物包', log_downloaded: '下载日志',
   ticket_report: '上报工单', ticket_message_user: '工单发言', ticket_closed: '关单',
   experience_submit: '提交经验', experience_approve: '经验通过', experience_reject: '经验驳回',
   draft_generated: '生成草稿', admin_password_reset: '管理员重置密码',

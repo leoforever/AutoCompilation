@@ -601,7 +601,12 @@ async def download_artifacts_bundle(
 
         await asyncio.to_thread(_pack_now)
 
-    # 读型交付不记审计（同上，11-02 拍板废除下载留痕）
+    # 下载留痕（12-02 用户拍板：产物下载要记录；查看编译日志仍不录——
+    # 修正 11-02"读不录"一刀切，口径=产物交付记、日志阅读不记）
+    log_audit(db, user_id=current_user.user_id, action="artifact_bundle_downloaded",
+              target_type="compile_task", target_key=task_id,
+              details=f"software={task.software_name} owner={task.user_id}", request=request)
+    db.commit()   # log_audit 只 add 不 commit（helper 约定）——本端点此前无提交点
     return FileResponse(
         path=str(bundle_path),
         media_type="application/gzip",
