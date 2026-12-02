@@ -367,6 +367,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '@/utils/request'
+import { getAuthToken } from '@/utils/authToken'
 import { useAuthStore } from '@/stores/auth'
 import { fmtDateTime } from '@/utils/datetime'
 
@@ -954,7 +955,7 @@ async function sendAgentMessage() {
 
   try {
     // SSE 端点需要 auth，axios 默认带 header，但 fetch 不带 — 从 localStorage 取 token
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     const resp = await fetch(streamURL, {
       method: 'POST',
       signal: controller.signal,  // T9-U 停止：点"停止"后掐本地读流

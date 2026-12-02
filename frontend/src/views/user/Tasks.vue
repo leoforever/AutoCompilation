@@ -236,6 +236,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '@/utils/request'
+import { getAuthToken } from '@/utils/authToken'
 import { parseServerDate } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchArtifactDownload } from '@/utils/download'
@@ -658,7 +659,7 @@ function stopDraftWatch() {
 }
 async function watchDraftSSE(dbId: number, attempt = 0) {
   const baseURL = (api.defaults?.baseURL || '').replace(/\/$/, '') || window.location.origin
-  const token = localStorage.getItem('token') || ''
+  const token = getAuthToken()
   _draftAbort = new AbortController()
   try {
     // baseURL 已是 '/api'，路径不再叠 /api（曾错写成 baseURL+'/api/...' → /api/api/ 404）

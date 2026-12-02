@@ -17,6 +17,42 @@ class UserCreate(BaseModel):
     role: UserRole = UserRole.USER
 
 
+class RegisterRequest(BaseModel):
+    """自助注册（12-01 审批流）：字段全机械校验；密码强度比 admin 直建更严
+    （≥8 且字母+数字+符号），存量/admin 路径不经过本模型=零扰动。"""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    username: str = Field(..., min_length=3, max_length=50)
+    password: str = Field(..., min_length=8)
+    email: str = Field(..., min_length=5, max_length=120)
+    real_name: str = Field(..., min_length=2, max_length=50)
+    department: str = Field(..., min_length=2, max_length=80)
+    disclaimer_version: str = Field(..., min_length=1, max_length=20)
+
+    @field_validator("password")
+    @classmethod
+    def _pw_strong(cls, v: str) -> str:
+        import re
+        if not (re.search(r"[A-Za-z]", v) and re.search(r"\d", v)
+                and re.search(r"[^A-Za-z0-9]", v)):
+            raise ValueError("密码需同时包含字母、数字和符号")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email_shape(cls, v: str) -> str:
+        import re
+        if not re.match(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", v):
+            raise ValueError("邮箱格式不正确")
+        return v.lower()
+
+
+class UserApprove(BaseModel):
+    """admin 审批注册：approve 免理由，reject 理由必填≥5字（端点校验）"""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    action: str = Field(..., pattern="^(approve|reject)$")
+    reason: str = Field("", max_length=200)
+
+
 class PasswordChange(BaseModel):
     """用户自改密码（C-1：原 query 明文进 URL/access log，收进 body；
     端点当前无前端消费方，改动零波及）"""
@@ -412,6 +448,10 @@ class UserOut(BaseModel):
     role: str
     is_active: bool
     last_active: Optional[datetime] = None
+    email: Optional[str] = None
+    real_name: Optional[str] = None
+    department: Optional[str] = None
+    reg_status: Optional[str] = "approved"
 
 
 class LoginResponse(BaseModel):

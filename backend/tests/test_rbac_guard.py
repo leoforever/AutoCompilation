@@ -75,10 +75,14 @@ def _login(u, p):
 
 @pytest.fixture(scope="function")
 def tokens():
-    # register 接口 role 由请求体控制（SQLite 隔离库，不涉生产）
+    # 12-01 审批流：register 不再收 role（防提权通道），测试账号直建（SQLite 隔离库）
+    import bcrypt
+    from app.models import User, SessionLocal
+    db = SessionLocal()
     for name, role in (("rbac_admin", "admin"), ("rbac_user", "user")):
-        client.post("/api/auth/register",
-                    json={"username": name, "password": PW, "role": role})
+        db.add(User(username=name, role=role, is_active=True, reg_status="approved",
+                    password_hash=bcrypt.hashpw(PW.encode(), bcrypt.gensalt(rounds=4)).decode()))
+    db.commit(); db.close()
     return {"admin": _login("rbac_admin", PW),
             "user": _login("rbac_user", PW)}
 

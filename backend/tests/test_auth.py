@@ -94,44 +94,82 @@ client = TestClient(app)
 
 
 # ===================== Tests =====================
+# 12-01 审批流换合同：register=建 pending 不可登录；测试要"能登录的账号"
+# 一律走 _mk_active_user() 直建（ORM），注册端点本身的行为由 reg_* 专测。
+def _mk_active_user(username, password, role="user"):
+    import bcrypt
+    from app.models import User, SessionLocal
+    db = SessionLocal()
+    db.add(User(username=username, role=role, is_active=True, reg_status="approved",
+                password_hash=bcrypt.hashpw(password.encode(), bcrypt.gensalt(rounds=4)).decode(),
+                email=f"{username}@t.local", real_name="测试", department="测试部"))
+    db.commit(); db.close()
+
+def _reg_payload(username, **kw):
+    from app.routes.auth import _disclaimer_version
+    p = {"username": username, "password": "Ab@12345x", "email": f"{username}@t.local",
+         "real_name": "测试用户", "department": "测试部",
+         "disclaimer_version": _disclaimer_version()}
+    p.update(kw); return p
+
+
 def test_register_disabled_by_default(monkeypatch):
-    """生产默认：不允许自助注册 → 403（开关是运行时 os.environ 读取，monkeypatch 即生效）"""
+    """生产默认：不允许自助注册 → 403（开关是运行时 os.environ 读取，monkeypatch 即生效；
+    payload 先给全=过 schema 才见闸门）"""
     monkeypatch.delenv("ALLOW_SELF_REGISTER", raising=False)
-    response = client.post("/api/auth/register", json={
-        "username": "no_self_reg", "password": "pass1234", "role": "user"
-    })
+    response = client.post("/api/auth/register", json=_reg_payload("no_self_reg"))
     assert response.status_code == 403
     assert "暂不开放自助注册" in response.json()["detail"]
 
 
 def test_register_success():
-    """测试用户注册成功"""
-    response = client.post("/api/auth/register", json={
-        "username": "newuser_test",
-        "password": "newpass123",
-        "role": "user"
-    })
+    """注册新合同：200 → pending，账号落库未激活、四字段齐"""
+    response = client.post("/api/auth/register", json=_reg_payload("newuser_test"))
     assert response.status_code == 200
-    data = response.json()
-    assert data["code"] == 200
-    assert data["data"]["username"] == "newuser_test"
-    assert data["data"]["role"] == "user"
+    assert response.json()["data"]["reg_status"] == "pending"
+    from app.models import User, SessionLocal
+    db = SessionLocal()
+    u = db.query(User).filter(User.username == "newuser_test").first()
+    assert u is not None and u.reg_status == "pending" and not u.is_active
+    assert u.department == "测试部" and u.email == "newuser_test@t.local"
+    import json as _json
+    assert _json.loads(u.reg_meta)["disclaimer_version"]
+    db.close()
+
+
+def test_register_pending_cannot_login_then_approve():
+    """pending 拦登录（403 审批中）；审批通道激活后可登录"""
+    client.post("/api/auth/register", json=_reg_payload("flowuser"))
+    r = client.post("/api/auth/login", data={"username": "flowuser", "password": "Ab@12345x"})
+    assert r.status_code == 403 and "审批" in r.json()["detail"]
+    from app.models import User, SessionLocal
+    db = SessionLocal()
+    u = db.query(User).filter(User.username == "flowuser").first()
+    u.reg_status = "approved"; u.is_active = True; db.commit(); db.close()
+    r = client.post("/api/auth/login", data={"username": "flowuser", "password": "Ab@12345x"})
+    assert r.status_code == 200
+
+
+def test_register_weak_password_and_bad_email():
+    """注册密码需 ≥8 且字母+数字+符号；邮箱形状校验"""
+    r = client.post("/api/auth/register", json=_reg_payload("weakpw1", password="Abcd1234"))
+    assert r.status_code == 422 and "符号" in str(r.json())
+    r = client.post("/api/auth/register", json=_reg_payload("weakpw2", password="pass123"))
+    assert r.status_code == 422  # 长度不足
+    r = client.post("/api/auth/register", json=_reg_payload("bademail", email="notanemail"))
+    assert r.status_code == 422 and "邮箱" in str(r.json())
+
+
+def test_register_bad_disclaimer_version():
+    """签字版本≠当前版本 → 428 重签"""
+    r = client.post("/api/auth/register", json=_reg_payload("dver", disclaimer_version="deadbeef"))
+    assert r.status_code == 428
 
 
 def test_register_duplicate_username():
-    """测试重复用户名注册失败"""
-    # 先注册一个用户
-    client.post("/api/auth/register", json={
-        "username": "dupuser",
-        "password": "pass1234",
-        "role": "user"
-    })
-    # 重复注册应失败
-    response = client.post("/api/auth/register", json={
-        "username": "dupuser",
-        "password": "pass1234",
-        "role": "user"
-    })
+    """测试重复用户名注册失败（pending 行也挡重名）"""
+    client.post("/api/auth/register", json=_reg_payload("dupuser"))
+    response = client.post("/api/auth/register", json=_reg_payload("dupuser", email="dup2@t.local"))
     assert response.status_code == 400
     assert "用户名已被注册" in response.json()["detail"]
 
@@ -148,12 +186,7 @@ def test_register_short_password():
 
 def test_login_success():
     """测试登录成功"""
-    # 先注册用户
-    client.post("/api/auth/register", json={
-        "username": "logintest",
-        "password": "testpass123",
-        "role": "user"
-    })
+    _mk_active_user("logintest", "testpass123")
 
     response = client.post("/api/auth/login", data={
         "username": "logintest",
@@ -170,11 +203,7 @@ def test_login_success():
 def test_login_wrong_password():
     """测试错误密码登录失败"""
     # 先注册用户
-    client.post("/api/auth/register", json={
-        "username": "wrongpwd",
-        "password": "correctpass",
-        "role": "user"
-    })
+    _mk_active_user("wrongpwd", "correctpass")
 
     response = client.post("/api/auth/login", data={
         "username": "wrongpwd",
@@ -197,11 +226,7 @@ def test_login_user_not_found():
 def test_get_me_with_token():
     """测试使用Token获取当前用户信息"""
     # 先注册用户并登录
-    client.post("/api/auth/register", json={
-        "username": "metest",
-        "password": "testpass123",
-        "role": "user"
-    })
+    _mk_active_user("metest", "testpass123")
     login_response = client.post("/api/auth/login", data={
         "username": "metest",
         "password": "testpass123"
@@ -236,11 +261,7 @@ def test_get_me_with_invalid_token():
 def test_change_password_success():
     """测试修改密码成功"""
     # 先注册用户并登录
-    client.post("/api/auth/register", json={
-        "username": "changepwd",
-        "password": "oldpass123",
-        "role": "user"
-    })
+    _mk_active_user("changepwd", "oldpass123")
     login_response = client.post("/api/auth/login", data={
         "username": "changepwd",
         "password": "oldpass123"
@@ -267,11 +288,7 @@ def test_change_password_success():
 def test_change_password_wrong_old():
     """测试原密码错误时修改失败"""
     # 先注册用户并登录
-    client.post("/api/auth/register", json={
-        "username": "wrongold",
-        "password": "correctold",
-        "role": "user"
-    })
+    _mk_active_user("wrongold", "correctold")
     login_response = client.post("/api/auth/login", data={
         "username": "wrongold",
         "password": "correctold"

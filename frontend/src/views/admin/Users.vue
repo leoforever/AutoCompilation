@@ -8,6 +8,30 @@
       <el-button type="primary" @click="openCreate">＋ 新增用户</el-button>
     </div>
 
+    <!-- 注册审批（12-01）：有 pending/rejected 才露出 -->
+    <div class="card" v-if="pendings.length" id="reg-approve-card" style="margin-bottom:14px">
+      <div class="user-head"><h3>📝 注册待审批（{{ pendings.length }}）</h3></div>
+      <el-table :data="pendings" stripe style="width: 100%">
+        <el-table-column prop="real_name" label="姓名" width="110" />
+        <el-table-column prop="username" label="用户名" width="130" />
+        <el-table-column prop="department" label="部门" width="140" />
+        <el-table-column prop="email" label="邮箱" min-width="180" />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.reg_status === 'pending' ? 'warning' : 'danger'" size="small">
+              {{ row.reg_status === 'pending' ? '待审批' : '已驳回' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="submitted_at" label="提交时间" width="150" />
+        <el-table-column label="操作" width="170">
+          <template #default="{ row }">
+            <el-button size="small" type="success" @click="doApprove(row, 'approve')">通过</el-button>
+            <el-button size="small" type="danger" @click="doApprove(row, 'reject')">驳回</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
     <div class="grid">
       <!-- 用户列表 -->
       <!-- 卡片顶部 + tab 切换 + 新增按钮 -->
@@ -178,6 +202,35 @@ async function loadUsers() {
     ...u,
     last_active: formatDate(u.last_active)
   }))
+  loadPendings()
+}
+
+// ── 注册审批（12-01）──
+const pendings = ref<any[]>([])
+async function loadPendings() {
+  try {
+    const res: any = await api.get('/admin/users/pending-registrations')
+    pendings.value = (res.data || []).map((u: any) => ({ ...u, submitted_at: formatDate(u.submitted_at) }))
+  } catch { pendings.value = [] }
+}
+async function doApprove(row: any, action: 'approve' | 'reject') {
+  let reason = ''
+  if (action === 'reject') {
+    try {
+      const r: any = await ElMessageBox.prompt('请填写驳回原因（用户登录时可见，≥5字）', `驳回注册：${row.real_name}`, {
+        inputValidator: (v: string) => (v && v.trim().length >= 5) || '原因不少于 5 字',
+      })
+      reason = r.value.trim()
+    } catch { return }
+  }
+  try {
+    const res: any = await api.post(`/admin/users/${row.user_id}/approve-registration`, { action, reason })
+    ElMessage.success(res?.message || '已处理')
+    await loadPendings()
+    loadUsers()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '操作失败')
+  }
 }
 
 

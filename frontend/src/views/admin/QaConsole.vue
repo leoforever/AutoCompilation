@@ -81,6 +81,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import api from '@/utils/request'
+import { getAuthToken } from '@/utils/authToken'
 
 const router = useRouter()
 interface QaMsg { q: string; pending: boolean; answer: string; citations: any[];
@@ -155,7 +156,7 @@ function finish(m: QaMsg, snap: any) {
 async function waitResult(m: QaMsg) {
   // SSE 主腿 + 轮询兜底（draft stream 同款）
   try {
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     const resp = await fetch('/api/admin/qa/stream', { headers: { Authorization: `Bearer ${token}` } })
     const reader = (resp.body as ReadableStream).getReader()
     const dec = new TextDecoder()

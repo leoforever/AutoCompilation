@@ -128,6 +128,14 @@ class User(Base):
     deleted_at = Column(DateTime, nullable=True)
     deleted_by = Column(Integer, ForeignKey("users.user_id"), nullable=True)  # 谁操作的（admin 注销他人/自己）
 
+    # 注册审批流（12-01）：存量/admin 直建恒 approved（默认值即回填），
+    # 自助注册= pending；pending/rejected 一律进不了 login
+    email = Column(String(120), nullable=True)
+    real_name = Column(String(50), nullable=True)
+    department = Column(String(80), nullable=True)
+    reg_status = Column(String(16), default="approved", nullable=False)  # pending|approved|rejected
+    reg_meta = Column(Text, default="")   # JSON: {disclaimer_version, accepted_at, ip, reject_reason?, resubmit_count?}
+
     # 关系
     compile_tasks = relationship("CompileTask", back_populates="user")
     tickets = relationship("Ticket", back_populates="user")
@@ -474,6 +482,17 @@ def ensure_softdelete_columns():
         from sqlalchemy import text as _t0
         conn.execute(_t0("UPDATE target_systems SET arch='loongarch64' "
                          "WHERE arch IS NULL OR arch=''"))
+    # 注册审批流（12-01）：users 五列（DEFAULT 'approved' 使存量行天然回填，
+    # admin/直建账号不受影响）；email 部分唯一索引——软删行不挡重注册
+    _safe_add_column("users", "email", "VARCHAR(120)")
+    _safe_add_column("users", "real_name", "VARCHAR(50)")
+    _safe_add_column("users", "department", "VARCHAR(80)")
+    _safe_add_column("users", "reg_status", "VARCHAR(16) DEFAULT 'approved'")
+    _safe_add_column("users", "reg_meta", "TEXT DEFAULT ''")
+    with engine.begin() as conn:
+        from sqlalchemy import text as _t1
+        conn.execute(_t1("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email_active "
+                         "ON users (email) WHERE email IS NOT NULL AND deleted_at IS NULL"))
 
 
 def seed_builtin_executor():

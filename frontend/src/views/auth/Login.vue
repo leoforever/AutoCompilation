@@ -38,8 +38,8 @@
 
         <div class="login-options">
           <el-checkbox v-model="form.remember">记住我</el-checkbox>
-          <!-- 自助注册暂不开放：账号由管理员在用户管理页创建（后端 /auth/register 同步 403） -->
-          <el-link v-if="allowSelfRegister" type="primary" underline="never" @click="showRegister = true">注册账号</el-link>
+          <!-- 注册入口：后端开放开关决定显隐（12-01 审批流） -->
+          <el-link v-if="allowSelfRegister" type="primary" underline="never" @click="openRegister">注册账号</el-link>
         </div>
 
         <el-form-item>
@@ -68,32 +68,44 @@
       </template>
     </el-dialog>
 
-    <!-- 注册弹窗 -->
-    <el-dialog v-if="allowSelfRegister" v-model="showRegister" title="注册账号" width="400px">
-      <el-form :model="registerForm" :rules="registerRules" ref="regFormRef">
-        <el-form-item prop="username">
-          <el-input v-model="registerForm.username" placeholder="用户名（3-50字符）" />
-        </el-form-item>
-        <el-form-item prop="password">
-          <el-input v-model="registerForm.password" type="password" placeholder="密码（至少6位）" show-password />
-        </el-form-item>
-        <el-form-item prop="confirmPassword">
-          <el-input v-model="registerForm.confirmPassword" type="password" placeholder="确认密码" show-password />
-        </el-form-item>
+    <!-- 注册弹窗（12-01 审批流：第一步签免责，第二步填资料；提交=待审批） -->
+    <el-dialog v-if="allowSelfRegister" v-model="showRegister" title="注册账号" width="640px" top="6vh"
+               :close-on-click-modal="false">
+      <!-- 第一步：免责声明 -->
+      <div v-if="regStep === 1">
+        <p style="margin:0 0 8px;color:#666;font-size:13px">注册前请完整阅读并同意以下免责声明：</p>
+        <div class="disclaimer-body" ref="regDisclaimerBox" @scroll="onRegDisclaimerScroll"
+             style="border:1px solid #e4e7ed;border-radius:6px;padding:12px 16px;max-height:46vh">{{ regDisclaimerText || '加载中…' }}</div>
+        <el-checkbox v-model="regAgreed" :disabled="!regDisclaimerRead" style="margin-top:10px">
+          我已阅读并同意《使用免责声明》
+          <span v-if="!regDisclaimerRead" style="color:#e6a23c;font-size:12px">（请先滚动阅读全文）</span>
+        </el-checkbox>
+      </div>
+      <!-- 第二步：资料表 -->
+      <el-form v-else :model="registerForm" :rules="registerRules" ref="regFormRef" label-width="80px">
+        <el-form-item label="用户名" prop="username"><el-input v-model="registerForm.username" placeholder="3-50字符" /></el-form-item>
+        <el-form-item label="姓名" prop="real_name"><el-input v-model="registerForm.real_name" placeholder="真实姓名" /></el-form-item>
+        <el-form-item label="部门" prop="department"><el-input v-model="registerForm.department" placeholder="所在部门" /></el-form-item>
+        <el-form-item label="邮箱" prop="email"><el-input v-model="registerForm.email" placeholder="用于联系，不公开" /></el-form-item>
+        <el-form-item label="密码" prop="password"><el-input v-model="registerForm.password" type="password" placeholder="≥8位，含字母+数字+符号" show-password /></el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword"><el-input v-model="registerForm.confirmPassword" type="password" placeholder="再次输入密码" show-password /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showRegister = false">取消</el-button>
-        <el-button type="primary" @click="handleRegister" :loading="registerLoading">注册</el-button>
+        <el-button v-if="regStep === 2" @click="regStep = 1">上一步</el-button>
+        <el-button v-if="regStep === 1" type="primary" :disabled="!regAgreed" @click="regStep = 2">同意并继续</el-button>
+        <el-button v-else type="primary" @click="handleRegister" :loading="registerLoading">提交申请</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus'
+import api from '@/utils/request'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -118,8 +130,8 @@ const rules = {
   ]
 }
 
-// 注册相关（allowSelfRegister=false 时入口与弹窗都不渲染）
-const allowSelfRegister = false
+// 注册相关（12-01 审批流：入口开关由后端 register-config 决定，含免责签字两步弹窗）
+const allowSelfRegister = ref(false)
 const showRegister = ref(false)
 const showDisclaimer = ref(false)
 const disclaimerText = ref('')
@@ -134,10 +146,43 @@ async function openDisclaimer() {
     }
   }
 }
+const regStep = ref(1)
+const regDisclaimerText = ref('')
+const regDisclaimerVersion = ref('')
+const regDisclaimerRead = ref(false)
+const regAgreed = ref(false)
+const regDisclaimerBox = ref<HTMLElement>()
+function onRegDisclaimerScroll(e: Event) {
+  const el = e.target as HTMLElement
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 8) regDisclaimerRead.value = true
+}
+async function fetchRegisterConfig() {
+  try {
+    const r: any = await api.get('/auth/register-config')
+    allowSelfRegister.value = !!r.data?.open
+    regDisclaimerText.value = r.data?.disclaimer_text || ''
+    regDisclaimerVersion.value = r.data?.disclaimer_version || '?'
+  } catch { /* 后端不可达=不显示注册入口（现状=关，安全侧默认） */ }
+}
+function openRegister() {
+  regStep.value = 1
+  regAgreed.value = false
+  regDisclaimerRead.value = false
+  showRegister.value = true
+  // 兜底：内容不足一屏（无滚动条）时也算读完
+  setTimeout(() => {
+    const el = regDisclaimerBox.value
+    if (el && el.scrollHeight <= el.clientHeight + 10) regDisclaimerRead.value = true
+  }, 300)
+}
+onMounted(fetchRegisterConfig)
 const registerLoading = ref(false)
 const regFormRef = ref()
 const registerForm = reactive({
   username: '',
+  real_name: '',
+  department: '',
+  email: '',
   password: '',
   confirmPassword: ''
 })
@@ -147,9 +192,22 @@ const registerRules = {
     { required: true, message: '请输入用户名', trigger: 'blur' },
     { min: 3, max: 50, message: '用户名长度3-50位', trigger: 'blur' }
   ],
+  real_name: [{ required: true, message: '请输入真实姓名', trigger: 'blur' }],
+  department: [{ required: true, message: '请输入部门', trigger: 'blur' }],
+  email: [
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' }
+  ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码长度至少6位', trigger: 'blur' }
+    { min: 8, message: '密码长度至少8位', trigger: 'blur' },
+    {
+      validator: (_rule: any, value: string, callback: any) => {
+        if (value && !(/[A-Za-z]/.test(value) && /\d/.test(value) && /[^A-Za-z0-9]/.test(value))) {
+          callback(new Error('密码需含字母+数字+符号'))
+        } else { callback() }
+      }, trigger: 'blur'
+    }
   ],
   confirmPassword: [
     { required: true, message: '请确认密码', trigger: 'blur' },
@@ -175,7 +233,7 @@ async function handleLogin() {
 
   loading.value = true
   try {
-    await authStore.login(form.username, form.password)
+    await authStore.login(form.username, form.password, form.remember)
     ElMessage.success('登录成功')
     router.push('/workbench')
   } catch (error: any) {
@@ -195,16 +253,21 @@ async function handleRegister() {
 
   registerLoading.value = true
   try {
-    await authStore.register(registerForm.username, registerForm.password, 'user')
-    ElMessage.success('注册成功，请登录')
+    await authStore.register({
+      username: registerForm.username,
+      password: registerForm.password,
+      email: registerForm.email,
+      real_name: registerForm.real_name,
+      department: registerForm.department,
+      disclaimer_version: regDisclaimerVersion.value,
+    })
+    ElMessage.success('注册申请已提交，请等待管理员审批通过后登录')
     showRegister.value = false
-    // 清空注册表单
-    registerForm.username = ''
-    registerForm.password = ''
-    registerForm.confirmPassword = ''
+    Object.assign(registerForm, { username: '', real_name: '', department: '', email: '', password: '', confirmPassword: '' })
   } catch (error: any) {
     const msg = error?.response?.data?.detail || '注册失败'
     ElMessage.error(msg)
+    if (error?.response?.status === 428) regStep.value = 1  // 免责改版：回第一步重签
   } finally {
     registerLoading.value = false
   }

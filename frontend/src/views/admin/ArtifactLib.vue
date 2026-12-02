@@ -292,6 +292,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/utils/request'
+import { getAuthToken } from '@/utils/authToken'
 import { useAuthStore } from '@/stores/auth'
 import { useRoute } from 'vue-router'
 
@@ -372,7 +373,7 @@ function selectAllSource() {
 async function doBatchDownload() {
   batchDl.value = true
   try {
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     const r = await fetch('/api/artifacts/batch-download', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -482,7 +483,7 @@ async function dlGroup() {
   if (!curSibs.value.length) return
   sibDl.value = true
   try {
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     const r = await fetch('/api/artifacts/batch-download', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -517,7 +518,7 @@ async function saveAudience() {
 async function doDownload(row: any) {
   // 与任务产物下载同姿势：fetch+blob 带 JWT，后端人话（410 灭失/404 不在架）透传
   try {
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     const r = await fetch(`/api/artifacts/${row.id}/download`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     })

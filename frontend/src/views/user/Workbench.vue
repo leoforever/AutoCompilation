@@ -201,6 +201,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import api from '@/utils/request'
+import { getAuthToken } from '@/utils/authToken'
 import { parseServerDate } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchArtifactDownload } from '@/utils/download'
@@ -281,7 +282,7 @@ function startSilencePolling(taskId: string) {
       return
     }
     try {
-      const token = localStorage.getItem('token') || ''
+      const token = getAuthToken()
       const resp = await fetch(`/api/compile/tasks/${taskId}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       })
@@ -362,7 +363,7 @@ async function restoreFromTaskId(taskId: string): Promise<boolean> {
     if (!t) return false
     // 拉完整日志文件（artifacts/{id}/build.log）
     let logText = ''
-    const token = localStorage.getItem('token') || ''
+    const token = getAuthToken()
     try {
       const resp = await fetch(`/api/compile/tasks/${taskId}/log/download`, {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {},
@@ -594,7 +595,7 @@ function subscribeWS(task_id: string) {
   // 重新订阅前先关掉旧的（避免一个任务多个 WS）
   if (ws) { try { ws.close() } catch {} ws = null }
   // WS 不走 axios 拦截器：手动带 token（后端 ws.py 校验所有权）
-  const wsToken = localStorage.getItem('token') || ''
+  const wsToken = getAuthToken()
   const wsUrl = wsToken
     ? `${protocol}//${wsBase}/ws/compile/log/${task_id}?token=${encodeURIComponent(wsToken)}`
     : `${protocol}//${wsBase}/ws/compile/log/${task_id}`
@@ -902,7 +903,7 @@ function stopDraftWatch() {
 }
 async function watchDraftSSE(dbId: number, attempt = 0) {
   const baseURL = (api.defaults?.baseURL || '').replace(/\/$/, '') || window.location.origin
-  const token = localStorage.getItem('token') || ''
+  const token = getAuthToken()
   _draftAbort = new AbortController()
   try {
     // baseURL 已是 '/api'，路径不再叠 /api（曾错写成 baseURL+'/api/...' → /api/api/ 404）

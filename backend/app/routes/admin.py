@@ -17,7 +17,7 @@ from app.models import get_db, Ticket, Experience, Skill, User, TargetSystem, Co
 from app.schemas import (
     TargetSystemCreate, TargetSystemUpdate, TargetSystemResponse,
     SkillCreate, SkillUpdate, SkillResponse,
-    UserPasswordReset, UserAdminCreate, UserAdminUpdate,
+    UserPasswordReset, UserAdminCreate, UserAdminUpdate, UserApprove,
     ArtifactBatchRequest,
     ArtifactDedupeRequest,
     StatsOverview, ApiResponse
@@ -1385,9 +1385,70 @@ async def list_users(
             "last_active": u.last_active.isoformat() if u.last_active else None,
             "is_active": u.is_active,
             "deleted_at": u.deleted_at.isoformat() if u.deleted_at else None,
+            "email": u.email, "real_name": u.real_name,
+            "department": u.department, "reg_status": u.reg_status,
         }
         for u in users
     ])
+
+
+@router.get("/users/pending-registrations", response_model=ApiResponse)
+async def pending_registrations(db: Session = Depends(get_db)):
+    """待审批注册列表（12-01 审批流）"""
+    rows = (db.query(User).filter(User.deleted_at.is_(None),
+              User.reg_status.in_(["pending", "rejected"]))
+            .order_by(User.created_at.desc()).all())
+    import json as _json
+    return ApiResponse(data=[
+        {"user_id": u.user_id, "username": u.username, "email": u.email,
+         "real_name": u.real_name, "department": u.department,
+         "reg_status": u.reg_status,
+         "submitted_at": u.created_at.isoformat() if u.created_at else None,
+         "reject_reason": (_json.loads(u.reg_meta or "{}") or {}).get("reject_reason", ""),
+         "resubmit_count": (_json.loads(u.reg_meta or "{}") or {}).get("resubmit_count", 0)}
+        for u in rows])
+
+
+@router.post("/users/{user_id}/approve-registration", response_model=ApiResponse)
+async def approve_registration(
+    user_id: int,
+    body: UserApprove,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """审批注册：approve → 激活（approved + is_active）；
+    reject → 驳回（reason 必填≥5字，用户登录时可见）"""
+    import json as _json
+    u = db.query(User).filter(User.user_id == user_id,
+                              User.deleted_at.is_(None)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if (u.reg_status or "approved") == "approved":
+        raise HTTPException(status_code=400, detail="该账号已是激活态（非注册待审批）")
+    meta = _json.loads(u.reg_meta or "{}")
+    if body.action == "approve":
+        u.reg_status = "approved"
+        u.is_active = True
+        meta["approved_by"] = current_user.user_id
+        meta["approved_at"] = datetime.utcnow().isoformat() + "Z"
+        log_audit(db, user_id=current_user.user_id, action="user_approved", target_type="user",
+                  target_key=u.username, details=f"批准注册 {u.real_name}({u.department})",
+                  request=request)
+    else:
+        if len(body.reason.strip()) < 5:
+            raise HTTPException(status_code=400, detail="驳回原因必填且不少于 5 字")
+        u.reg_status = "rejected"
+        u.is_active = False
+        meta["reject_reason"] = body.reason.strip()
+        meta["rejected_by"] = current_user.user_id
+        meta["rejected_at"] = datetime.utcnow().isoformat() + "Z"
+        log_audit(db, user_id=current_user.user_id, action="user_rejected", target_type="user",
+                  target_key=u.username, details=f"驳回注册: {body.reason.strip()}",
+                  request=request)
+    u.reg_meta = _json.dumps(meta, ensure_ascii=False)
+    db.commit()
+    return ApiResponse(message="已" + ("通过" if body.action == "approve" else "驳回"))
 
 
 @router.put("/users/{user_id}/password", response_model=ApiResponse)
