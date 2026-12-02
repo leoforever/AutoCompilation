@@ -387,7 +387,8 @@ def regenerate_index(db, system_id: int) -> str:
     d.mkdir(parents=True, exist_ok=True)
     lines = ["# 复用库货架（平台自动生成，勿手改；缺依赖先查此表）",
              f"# 共 {len(rows)} 件，按复用次数排列（同次数新件在前）；行多时工具可能截断显示，"
-             f"找不到就 grep /work/cache/INDEX.md 或 ls /work/cache/",
+             f"找不到就 grep /work/cache/INDEX.md 或 ls /work/cache/；"
+             f"绑定件（whl/so/rpm）用前先 cat 同目录 <文件>.meta.json 看完整构建上下文",
              "",
              "| 软件名 | 文件 | 版本 | 类型 | 构建上下文 | 大小 | 复用次数 | 来源标识 |",
              "|---|---|---|---|---|---|---|---|"]
@@ -396,7 +397,7 @@ def regenerate_index(db, system_id: int) -> str:
             tc = json.loads(r.build_env or "{}")
         except ValueError:
             tc = {}
-        tc_txt = " ".join(f"{k}{v}" for k, v in list(tc.items())[:4]) or "⚠unknown"
+        tc_txt = " ".join(f"{k}{v}" for k, v in tc.items()) or "⚠unknown"  # 全量（12-02 vllm 案：曾 [:4] 截断，numpy-ABI 等关键项被裁出 agent 视野）
         lines.append(f"| {r.name_norm} | {r.name} | {r.version or '-'} | {r.kind} | "
                      f"{tc_txt} | {max(r.size_bytes, 0) // (1024 * 1024)}MB | "
                      f"{r.hits}用/{r.views or 0}览 | {r.source_commit[:24] or '-'} |")
@@ -924,7 +925,8 @@ def build_shelf_view(db, system_id: int, container_work) -> Path:
     lines = ["# 复用库货架（平台自动生成，勿手改；缺依赖先查此表）",
              "# 行首带『通用』= 所有系统可用的工具母包（公共池）；其余为本系统已验证产物",
              f"# 共 {len(rows)} 件，按复用次数排列（同次数新件在前）；行多时工具可能截断显示，"
-             f"找不到就 grep /work/cache/INDEX.md 或 ls /work/cache/",
+             f"找不到就 grep /work/cache/INDEX.md 或 ls /work/cache/；"
+             f"绑定件（whl/so/rpm）用前先 cat 同目录 <文件>.meta.json 看完整构建上下文",
              "",
              "| 软件名 | 文件 | 版本 | 类型 | 构建上下文 | 大小 | 复用次数 | 来源标识 |",
              "|---|---|---|---|---|---|---|---|"]
@@ -935,7 +937,7 @@ def build_shelf_view(db, system_id: int, container_work) -> Path:
             tc = json.loads(r.build_env or "{}")
         except ValueError:
             tc = {}
-        tc_txt = " ".join(f"{k}{v}" for k, v in list(tc.items())[:4]) or "⚠unknown"
+        tc_txt = " ".join(f"{k}{v}" for k, v in tc.items()) or "⚠unknown"  # 全量（12-02 vllm 案：曾 [:4] 截断，numpy-ABI 等关键项被裁出 agent 视野）
         pool = "通用·" if r.system_id == COMMON_SYSTEM_ID else ""
         req = f" 需≥{r.glibc_requires}" if r.system_id == COMMON_SYSTEM_ID and r.glibc_requires else ""
         lines.append(f"| {pool}{r.name_norm} | {r.name} | {r.version or '-'} | {r.kind} | "
