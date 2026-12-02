@@ -58,7 +58,8 @@
           <label>编译模式</label>
           <el-radio-group v-model="form.compileMode">
             <el-radio value="container">🐳 容器编译（云端隔离）</el-radio>
-            <el-radio value="local">💻 本地编译（需客户端）</el-radio>
+            <!-- 12-02 暂屏蔽（客户端未上线）：恢复=解注释本行 -->
+            <!-- <el-radio value="local">💻 本地编译（需客户端）</el-radio> -->
           </el-radio-group>
         </div>
 

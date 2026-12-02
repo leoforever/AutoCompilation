@@ -169,7 +169,8 @@ const menuItems = computed(() => {
       { id: 'tasks', ico: '📋', label: '编译任务管理' },
       { id: 'tickets', ico: '🐛', label: '问题上报中心' },
       { id: 'contributions', ico: '💡', label: '经验贡献中心' },
-      { id: 'download', ico: '⬇️', label: '客户端下载入口' },
+      // 12-02 暂屏蔽（客户端未上线，12-02 拍板）：恢复=解注释本行
+      // { id: 'download', ico: '⬇️', label: '客户端下载入口' },
       { id: 'shelf', ico: '📦', label: '产品复用库' },
     ]
   } else {
