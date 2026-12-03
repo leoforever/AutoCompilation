@@ -1,7 +1,7 @@
 ---
 name: nodejs-toolchain
 type: layer1-infra
-description: 龙芯平台 Node.js 工具链下载地址、版本选择、npm 源单一权威策略与原生件清点。   安装 Node.js、npm/yarn 配置、Node 编译型项目（Electron、Next.js 等）时读这条。
+description: 龙芯平台 Node.js/Bun 工具链下载地址、版本选择、npm 源单一权威策略、原生件清点与 bun 生态移植（IntegrityCheckFailed、ELF_MACHINES、loong64 平台件 404 名单）。   安装 Node.js、npm/yarn 配置、Node 编译型项目（Electron、Next.js 等）、Bun 项目（bun install/bun build --compile）时读这条。
 allowed-tools: [execute, read_file]
 ---
 
@@ -77,3 +77,62 @@ Unsupported platform 警告），装程"成功"、运行期才炸 Cannot find mo
 - 不要直接 apt/dnf install nodejs（版本通常严重过时）
 - 不要混用 nvm 和系统 node（容易污染 PATH）
 - 不要把 npm/pnpm/yarn 的全局 registry 改成公共源（应急走 --registry 单次传参）
+
+## Bun 生态移植（12-03 opencode E226A6 全案实测，25.1-rc1 deb 镜像）
+
+### 工具链获取
+- bun 本体：npmjs 与 apt 都没有 loong64 版；专源有 @oven/bun-linux-loong64
+  （1.4.4/1.4.5）：`curl -o bun.tgz https://registry.loongnix.cn:5873/@oven/bun-linux-loong64/-/bun-linux-loong64-1.4.4.tgz`
+  → tar 解包取 package/bin/bun 即用（bun -p "process.arch" → loong64）。
+- 上游 bun 是 Rust 项目但此路只下载成品，不需要编 bun 本体。
+
+### IntegrityCheckFailed 定式（专源最大新坑，必背）
+专源 tgz 是重打包产物（内容变了、integrity 非 npmjs 原值）。bun install / npm ci
+按 lock 里 npmjs 的 sha512 校验 → 专源件成批 IntegrityCheckFailed
+（实测 lightningcss/oxc-parser/sharp/bun-ffi-structs 全挂）。
+定式=双源分工，别硬修 lock：
+1. 主依赖树走公共源：`bun install --registry https://registry.npmjs.org`
+   （单次传参，禁改全局配置；实测 139 包 80s 装完）
+2. loong64 独有件从专源 curl tgz 手铺进 node_modules（清单见下）；
+   bun 的 node_modules 布局是 `.bun/<pkg>@<ver>/node_modules/<ns>/<name>/`
+   硬链接树——铺件后用 relink 姿势补各 consumer 目录的符号链接，
+   或直接改 loader JS 让它 require 绝对路径。
+3. 装完必清点：bun 对 loong64 静默 skip 平台件（warn: unsupported platform），
+   grep 日志 skipping 名单逐个对。
+
+### loong64 平台件 404 名单（npmjs 实测，均只有专源有）
+@opentui/core-linux-loong64 / @tailwindcss/oxide-linux-loong64-gnu /
+lightningcss-linux-loong64-gnu / @rolldown/binding-linux-loong64-gnu /
+@img/sharp-linux-loong64 + sharp-libvips / @opencode/pty-linux-loong64-gnu /
+@ff-labs/fff-bin-linux-loong64-gnu / @lydell/node-pty-linux-loong64 /
+bun-pty(带 loong .so 的专源 0.4.11 版) / @parcel/watcher-linux-loong64-glibc
+（**连专源都 404**——遇 bun compile 类项目预算 stub 掉 watcher 分支）。
+例外：@esbuild/linux-loong64 是 esbuild 官方发布线，npmjs 直拉（0.25/0.28 系都有）。
+
+### bun build --compile 三雷（单文件 embed 形态）
+1. 上游架构枚举表缺 loongarch：典型 script/native-arch.ts 的
+   `ELF_MACHINES = {62,183,3,40}` 缺 `258: "loong64"` → verify() 报
+   "Unknown build target: undefined"；同类 target 数组
+   `{os:"linux",arch:"x64"}` 白名单要手动加 loong64 条目。
+2. loader JS 硬编码 arm64/x64 分支（opentui 的
+   `target.arch !== "arm64" && target.arch !== "x64" → throw`），
+   loong64 进不去 → 打补丁加 loong64 分支指向手铺的 -linux-loong64 件。
+3. bun-pty 类"同名多 so"包：npmjs 版 librust_pty.so 默认是 x64 的
+   （embed 进编译产物后 native-arch 校验炸 "ELF x64 at byte N"）；
+   loong 变体（librust_pty_loong64.so）藏在专源同版本包里——从专源件
+   cp .so 进安装副本 + 给 loader 加 process.arch==="loong64" 分支。
+
+### 跨版本 .so 嫁接前的 ABI 对表法（15min 省一整轮编译，值）
+专源件版本常比上游 lock 需求旧一档（实测 opentui 专源 latest=0.9.9、
+上游要 0.9.12）时，别急着自己编——先证明旧 .so 配新 JS 行不行：
+1. 新 JS 侧提取 FFI 需求：grep chunk-*.js 的 dlopen/符号名字符串集
+2. 旧 .so 侧 `nm -D --defined-only` 拿导出符号
+3. comm 对 diff：函数签名/结构体布局(FFI struct fields offset)逐项比，
+   missing=0 才嫁接；顺带 objdump -p 记录 glibc 上限进 meta。
+（E226A6 实测：296 函数/912 结构 diff=0，0.9.9 so 直喂 0.9.12 JS 通过。）
+
+### 交付与留档姿势（该单自发做对，升标准）
+- 404 缺口清单、嫁接件版本对应、loader 补丁点全部写进
+  source-changes.patch + patches/*.diff（以 pristine npm tarball 为基准，
+  patch -p1 --dry-run 验证可套用）——下任同族项目直接抄补丁，
+  别再从 ELF_MACHINES 开始考古。
