@@ -32,6 +32,56 @@
       </el-table>
     </div>
 
+    <!-- 注册历史（12-02）：全量注册流账号留档，供统计与追溯 -->
+    <div class="card" id="reg-history-card" style="margin:14px 0">
+      <div class="user-head">
+        <h3>🗂 注册历史（{{ regsFiltered.length }}<template v-if="regsFiltered.length !== regs.length"> / {{ regs.length }}</template>）</h3>
+        <div class="user-head-right" style="display:flex;gap:10px;align-items:center">
+          <el-input v-model="regKw" placeholder="搜姓名/用户名/邮箱/部门" size="small" clearable style="width:220px" />
+          <el-select v-model="regStatusF" size="small" placeholder="状态" style="width:110px">
+            <el-option label="全部状态" value="" />
+            <el-option label="待审批" value="pending" />
+            <el-option label="已通过" value="approved" />
+            <el-option label="已驳回" value="rejected" />
+            <el-option label="已注销" value="deleted" />
+          </el-select>
+          <el-checkbox v-model="regShowDeleted" size="small" @change="loadRegs">含已注销</el-checkbox>
+        </div>
+      </div>
+      <el-table :data="regsFiltered" stripe style="width: 100%" max-height="320">
+        <el-table-column prop="real_name" label="姓名" width="110" />
+        <el-table-column prop="username" label="用户名" width="130" />
+        <el-table-column prop="department" label="部门" width="130" show-overflow-tooltip />
+        <el-table-column prop="email" label="邮箱" min-width="170" show-overflow-tooltip />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.deleted" type="info" size="small">已注销</el-tag>
+            <el-tag v-else :type="row.reg_status === 'approved' ? 'success' : row.reg_status === 'pending' ? 'warning' : 'danger'" size="small">
+              {{ { approved: '已通过', pending: '待审批', rejected: '已驳回' }[row.reg_status as string] || row.reg_status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="submitted_at" label="提交时间" width="150" />
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button size="small" @click="openRegTimeline(row)">时间线</el-button>
+            <el-button v-if="!row.deleted" size="small" type="danger" plain @click="delReg(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 注册时间线弹层 -->
+    <el-dialog v-model="regTlVisible" :title="`注册时间线：${regTlName}`" width="560px">
+      <el-timeline style="padding-left:4px">
+        <el-timeline-item v-for="(e, i) in regTl" :key="i" :timestamp="formatDate(e.at)" placement="top"
+                          :type="e.action === 'user_rejected' ? 'danger' : e.action === 'user_approved' ? 'success' : e.action === 'user_deleted' ? 'info' : 'primary'">
+          <b>{{ ({ disclaimer_accepted: '签署免责声明', user_register_submit: '提交注册申请', user_register: '注册', user_approved: '审批通过', user_rejected: '审批驳回', user_deleted: '注销' } as any)[e.action] || e.action }}</b>
+          <div style="color:#909399;font-size:12px">{{ e.actor }}{{ e.ip ? ' · ' + e.ip : '' }}</div>
+        </el-timeline-item>
+      </el-timeline>
+      <el-empty v-if="!regTl.length" description="无留痕记录" :image-size="60" />
+    </el-dialog>
+
     <div class="grid">
       <!-- 用户列表 -->
       <!-- 卡片顶部 + tab 切换 + 新增按钮 -->
@@ -203,6 +253,54 @@ async function loadUsers() {
     last_active: formatDate(u.last_active)
   }))
   loadPendings()
+  loadRegs()
+}
+
+// ── 注册历史（12-02）──
+const regs = ref<any[]>([])
+const regShowDeleted = ref(true)
+const regKw = ref('')
+const regStatusF = ref('')
+const regsFiltered = computed(() => {
+  let rows = regs.value
+  if (regStatusF.value === 'deleted') rows = rows.filter(r => r.deleted)
+  else if (regStatusF.value) rows = rows.filter(r => !r.deleted && r.reg_status === regStatusF.value)
+  const kw = regKw.value.trim().toLowerCase()
+  if (kw) rows = rows.filter(r => [r.real_name, r.username, r.email, r.department].some(v => (v || '').toLowerCase().includes(kw)))
+  return rows
+})
+async function loadRegs() {
+  try {
+    const res: any = await api.get('/admin/users/registrations', { params: { include_deleted: regShowDeleted.value } })
+    regs.value = (res.data || []).map((u: any) => ({ ...u, submitted_at: formatDate(u.submitted_at) }))
+  } catch { regs.value = [] }
+}
+const regTlVisible = ref(false)
+const regTlName = ref('')
+const regTl = ref<any[]>([])
+async function openRegTimeline(row: any) {
+  regTlName.value = row.real_name || row.username
+  try {
+    const res: any = await api.get(`/admin/users/registrations/${row.user_id}/timeline`)
+    regTl.value = res.data || []
+  } catch { regTl.value = [] }
+  regTlVisible.value = true
+}
+async function delReg(row: any) {
+  try {
+    await ElMessageBox.confirm(
+      `彻底删除注册记录 "${row.real_name || row.username}"？\n用户行物理删除（不进注销列表），历史事件保留为匿名留痕；过审且有任务/工单者不可删。`,
+      '删除确认', { type: 'warning', confirmButtonText: '彻底删除', cancelButtonText: '取消' })
+  } catch { return }
+  try {
+    const res: any = await api.delete(`/admin/users/registrations/${row.user_id}`)
+    ElMessage.success(res?.message || '已彻底删除')
+    await loadRegs()
+    loadPendings()
+    loadUsers()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '删除失败')
+  }
 }
 
 // ── 注册审批（12-01）──

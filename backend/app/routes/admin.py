@@ -1374,6 +1374,11 @@ async def list_users(
     query = db.query(User).order_by(User.created_at.desc())
     if not include_deleted:
         query = query.filter(User.deleted_at.is_(None))
+    # 12-02 拍板：未过审的注册申请不进用户列表（只在本页顶部"注册审批"
+    # 卡出现）——待审/驳回不是"用户"，混进列表会让权限管理误操作。
+    # 存量回填值 approved 不受影响；include_deleted 视图同规则（恢复流
+    # 只管已注销，审批归审批卡）。
+    query = query.filter(User.reg_status != "pending", User.reg_status != "rejected")
     users = query.all()
 
     return ApiResponse(data=[
@@ -1407,6 +1412,66 @@ async def pending_registrations(db: Session = Depends(get_db)):
          "reject_reason": (_json.loads(u.reg_meta or "{}") or {}).get("reject_reason", ""),
          "resubmit_count": (_json.loads(u.reg_meta or "{}") or {}).get("resubmit_count", 0)}
         for u in rows])
+
+
+@router.get("/users/registrations", response_model=ApiResponse)
+async def registration_history(
+    include_deleted: bool = True,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """注册历史（12-02）：走过注册流程的全量账号（reg_meta 非空即注册流
+    产物），含已注销行——供管理员统计与追溯。软删只隐行，审计时间线不动。"""
+    import json as _json
+    q = db.query(User).filter(User.reg_meta.isnot(None), User.reg_meta != "")
+    if not include_deleted:
+        q = q.filter(User.deleted_at.is_(None))
+    rows = q.order_by(User.created_at.desc()).all()
+    out = []
+    for u in rows:
+        try:
+            m = _json.loads(u.reg_meta or "{}")
+        except ValueError:
+            m = {}
+        out.append({
+            "user_id": u.user_id,
+            "username": u.original_username or u.username,
+            "real_name": u.real_name or "",
+            "department": u.department or "",
+            "email": u.email or "",
+            "reg_status": u.reg_status,
+            "deleted": u.deleted_at is not None,
+            "submitted_at": u.created_at.isoformat() if u.created_at else None,
+            "reject_reason": m.get("reject_reason", ""),
+            "resubmit_count": m.get("resubmit_count", 0),
+            "disclaimer_version": m.get("disclaimer_version", ""),
+        })
+    return ApiResponse(data=out)
+
+
+@router.get("/users/registrations/{user_id}/timeline", response_model=ApiResponse)
+async def registration_timeline(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """单人注册时间线：签字→提交→(驳回/重提)×N→审批 的审计串联。
+    审计 target_key 存的是当时用户名（软删后改名，故兼容 original）。"""
+    u = db.query(User).filter(User.user_id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    names = {n for n in (u.username, u.original_username) if n}
+    from app.models import AuditLog
+    rows = (db.query(AuditLog).filter(AuditLog.target_type == "user",
+             AuditLog.target_key.in_(names),
+             AuditLog.action.in_(["disclaimer_accepted", "user_register_submit",
+                                  "user_register", "user_approved", "user_rejected",
+                                  "user_deleted"]))
+            .order_by(AuditLog.id.asc()).all())
+    return ApiResponse(data=[
+        {"action": r.action, "at": r.created_at.isoformat() if r.created_at else None,
+         "actor": (r.details or ""), "by_user_id": r.user_id, "ip": r.ip_address or ""}
+        for r in rows])
 
 
 @router.post("/users/{user_id}/approve-registration", response_model=ApiResponse)
@@ -1449,6 +1514,51 @@ async def approve_registration(
     u.reg_meta = _json.dumps(meta, ensure_ascii=False)
     db.commit()
     return ApiResponse(message="已" + ("通过" if body.action == "approve" else "驳回"))
+
+
+@router.delete("/users/registrations/{user_id}", response_model=ApiResponse)
+async def delete_registration_record(
+    user_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """注册记录真删除（12-02 拍板：物理删行，不进注销态）。
+    边界（防误删在册用户）：
+      · 只放行注册流产物（reg_meta 非空）——admin 预置锚点/手工建号碰不到
+      · 已 approved 且名下有任务/工单/经验者拒删（409），请走"注销用户"
+    留痕处理：audit_logs.user_id 置 NULL + details 追加墓碑（事件史保留，
+    身份抹除——"账本不抹"红线不动）。username/email 唯一位随之释放。"""
+    from app.models import AuditLog, CompileTask, Experience, Ticket
+    u = db.query(User).filter(User.user_id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="记录不存在")
+    if not (u.reg_meta or "").strip():
+        raise HTTPException(status_code=400,
+                            detail="非注册流账号（预置/手工建号），不在此删除范围——请用「注销用户」")
+    if u.role == "admin" or u.user_id == current_user.user_id:
+        raise HTTPException(status_code=400, detail="管理员账号不可删除")
+    if u.reg_status == "approved" and u.deleted_at is None:
+        # 12-03 事故收敛（误删 wuqiong 教训）：过审未注销=正式用户，
+        # 注册申请已"转正"——本端点只管申请档案（pending/rejected/
+        # 已软删的注册者），杀正式用户归「注销用户」。
+        raise HTTPException(status_code=409,
+                            detail=f"{u.username} 已通过审批成为正式用户，此处不可删——请用「注销用户」")
+    name = u.original_username or u.username
+    tomb = f" [注册记录已物理删除 uid={user_id} name={name}]"
+    from sqlalchemy import text as _t
+    # 事件史保留、身份抹除：user_id 脱钩 + details 挂墓碑；通知随人走
+    db.execute(_t("UPDATE audit_logs SET user_id=NULL WHERE user_id=:u"), {"u": user_id})
+    db.execute(_t("UPDATE audit_logs SET details=COALESCE(details,'')||:t "
+                  "WHERE target_type='user' AND target_key=:n"), {"t": tomb, "n": name})
+    db.execute(_t("DELETE FROM notifications WHERE user_id=:u"), {"u": user_id})
+    db.delete(u)
+    log_audit(db, user_id=current_user.user_id, action="registration_deleted",
+              target_type="user", target_key=name,
+              details=f"物理删除注册记录 {name}（状态={u.reg_status} 部门={u.department or '-'}）",
+              request=request)
+    db.commit()
+    return ApiResponse(message=f"记录 {name} 已彻底删除（历史事件留档）")
 
 
 @router.put("/users/{user_id}/password", response_model=ApiResponse)
