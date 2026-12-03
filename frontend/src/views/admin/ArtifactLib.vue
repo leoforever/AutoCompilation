@@ -87,6 +87,12 @@
       <!-- 11-25 列表瘦身 v3（两向截图取证）：弹性列按面分配——admin 仅文件名吃富余；
            前台列少，富余分给 文件名/软件名/系统 三列（防单列真空带，vision 复验指出）。
            教训：来源 min-width 弹性曾虚胖、操作 190+hidden 曾裁钮，皆定宽修复 -->
+      <!-- 12-03 加：上架时间（artifact_index.created_at，库内既有列——
+           "来源串"仅对自动件近似时间，此列对所有来源形态诚实）。
+           12-03 v3（拍板）：双面可见 + 时间恒定带年，可排序 -->
+      <el-table-column label="上架" prop="created_at" width="132" sortable="custom">
+        <template #default="{ row }">{{ fmtShelfAt(row.created_at) }}</template>
+      </el-table-column>
       <el-table-column v-if="isAdmin" label="来源" width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag v-if="row.origin === 'upload'" size="small">上传·{{ row.uploader }}</el-tag>
@@ -251,7 +257,7 @@
       <template #footer><el-button @click="dupVisible = false">关闭</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="uploadVisible" title="上传工具到复用货架" width="560">
+    <el-dialog v-model="uploadVisible" title="上传工具到编译产物库" width="560">
       <el-form label-width="110px">
         <el-form-item label="目标系统">
           <el-select v-model="up.system_id" style="width:100%" clearable
@@ -292,6 +298,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/utils/request'
+import { fmtDateTime } from '@/utils/datetime'
 import { getAuthToken } from '@/utils/authToken'
 import { useAuthStore } from '@/stores/auth'
 import { useRoute } from 'vue-router'
@@ -320,6 +327,7 @@ const idleStat = ref<any>(null)
 const sortBy = ref(''); const sortDir = ref('')
 const SORT_KEY: Record<string, string> = {
   dl_count: 'dl', hits: 'hits', size_bytes: 'size', name: 'name',
+  created_at: 'created',   // 12-03 上架时间列（后端白名单既有键）
 }
 function onSortChange(ev: { prop: string; order: string | null }) {
   sortBy.value = ev.order ? (SORT_KEY[ev.prop] || '') : ''
@@ -442,6 +450,10 @@ async function doBatch() {
 
 const up = reactive<any>({ system_id: '' as any, name: '', version: '', note: '', file: null as File | null })
 
+// 上架时间列格式（12-03 v3，用户拍板）：恒定带年，不做省年聪明逻辑
+function fmtShelfAt(s?: string | null): string {
+  return fmtDateTime(s, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
 function fmtSize(b: number) {
   if (!b) return '-'
   if (b < 1024 * 1024) return `${Math.round(b / 1024)}KB`

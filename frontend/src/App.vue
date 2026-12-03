@@ -171,7 +171,7 @@ const menuItems = computed(() => {
       { id: 'contributions', ico: '💡', label: '经验贡献中心' },
       // 12-02 暂屏蔽（客户端未上线，12-02 拍板）：恢复=解注释本行
       // { id: 'download', ico: '⬇️', label: '客户端下载入口' },
-      { id: 'shelf', ico: '📦', label: '产品复用库' },
+      { id: 'shelf', ico: '📦', label: '编译产物库' },
     ]
   } else {
     return [
@@ -179,7 +179,7 @@ const menuItems = computed(() => {
       { id: 'tickets-admin', ico: '🎫', label: '报错工单管理' },
       { id: 'review', ico: '✅', label: 'Skill 经验审核' },
       { id: 'skilllib', ico: '📚', label: '经验库管理' },
-      { id: 'artifactlib', ico: '📦', label: '货架管理' },   // v3：与前台"产品复用库"分名分面
+      { id: 'artifactlib', ico: '📦', label: '货架管理' },   // v3：与前台"编译产物库"分名分面
       { id: 'systems-admin', ico: '🖥️', label: '目标系统管理' },
       { id: 'executors-admin', ico: '🐳', label: '编译执行机管理' },
       { id: 'users', ico: '👥', label: '用户权限管理' },

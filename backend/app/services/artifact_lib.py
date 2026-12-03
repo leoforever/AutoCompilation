@@ -221,6 +221,47 @@ def purge_shelf_files(db, row) -> list:
 
 
 # ── 晋升三门禁（stage6 success 调，返回可晋升清单+拒绝原因账）──────
+def _dir_meta_lookup(f: Path, cache_out: Path):
+    """目录级 meta 继承（12-03 E226A6 案）：agent 批量件习惯写一份
+    目录级 meta.json 统管全家（files{name:{...}} 或目录级 toolchain），
+    与"逐件 <文件名>.meta.json"合同错位致整批拒收。
+    就近向上找第一个可解析的 meta.json（含 cache_out 根）；返回 dict 或 None。"""
+    for d in f.parents:
+        p = d / "meta.json"
+        if p.is_file():
+            m = read_meta(p)
+            if isinstance(m, dict):
+                return m
+            return None          # 找到但坏 JSON：不回退上溯，拒收照常
+        if d == cache_out:
+            break
+    return None
+
+
+def _meta_merge(f: Path, rel: str, cache_out: Path):
+    """合并三层：目录级文件条目 files[名] ⊕ 目录级本体 ⊕ 逐件侧车（后者优先）。
+    返回合并 meta 或 None（全缺=维持"缺 meta.json"拒因）。"""
+    dmeta = _dir_meta_lookup(f, cache_out)
+    base = None
+    if dmeta:
+        fs = dmeta.get("files")
+        if isinstance(fs, dict):
+            for key in (f.name, rel):
+                v = fs.get(key)
+                if isinstance(v, dict):
+                    base = {k: val for k, val in dmeta.items() if k != "files"}
+                    base.update(v)
+                    break
+        if base is None:
+            base = {k: v for k, v in dmeta.items() if k != "files"}
+    own = read_meta(f.with_name(f.name + ".meta.json"))
+    if own is None:   # 12-01 0F81A1 案剥名兜底，收进同一合并流
+        own = read_meta(f.with_name(f.stem + ".meta.json"))
+    if isinstance(own, dict):
+        return {**(base or {}), **own}
+    return base
+
+
 def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], list[str]]:
     """扫 cache_out → [{file, meta_path, name, name_norm, kind, size, meta}] 合格件。
     门禁：kind 白名单 ∧ 单件≤max_item_mb ∧ meta 齐；总量超 per_task 截尾记拒因。
@@ -250,14 +291,7 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
         if size > max_item:
             rejects.append(f"{rel}: 单件 {size // (1024 * 1024)}MB 超上限")
             continue
-        meta = read_meta(f.with_name(f.name + ".meta.json"))
-        if meta is None:
-            # 容错（12-01 0F81A1 案）：agent 按"去扩展名"心智写 meta
-            # （foo.lns23.loongarch64.rpm → 写成 …loongarch64.meta.json），
-            # 且旧 prompt 例子 "放 lsxdemo 就配 lsxdemo.meta.json" 无扩展名
-            # 反向印证了该心智——全名找不到时按剥扩展名兜底再找一次；
-            # 仍无=按原样拒收（拒因文案不变）。
-            meta = read_meta(f.with_name(f.stem + ".meta.json"))
+        meta = _meta_merge(f, rel, cache_out)
         ok, why, tc = check_meta(meta, kind)
         if not ok:
             rejects.append(f"{rel}: {why}")
@@ -276,6 +310,14 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
                     "version": meta.get("version", "") if isinstance(meta, dict) else "",
                     "runtime_libs": (meta.get("runtime_libs") if isinstance(meta, dict) else None) or [],
                     "system_id": system_id, "renamed": renamed, "sha256": it_sha})
+        # 继承来的上下文落盘为侧车（否则合并结果只活在内存，货架/详情无档案）：
+        # 仅当件旁无自有侧车时写；内容=合并后全量（去 files 映射表）
+        if isinstance(meta, dict) and not (f.with_name(f.name + ".meta.json")).is_file():
+            try:
+                (f.with_name(f.name + ".meta.json")).write_text(
+                    json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
     return out, rejects
 
 
