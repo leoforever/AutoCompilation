@@ -20,26 +20,48 @@ allowed-tools: [execute, read_file]
    - `SHASUMS256.txt`（下载后必核对）
 
 ## 版本边界（先对表再动工）
-- loongson 线追到 upstream 的 LTS 段，**当前最高 v34.3.4**；upstream latest 已 45.x。
+**版本清单现查，别信任何快照（含本篇）**——发布线会加档，一条命令拿全量：
+```bash
+curl -s "https://api.github.com/repos/loongson/electron/releases?per_page=100" \
+  | python3 -c "
+import json,sys
+for r in json.load(sys.stdin):
+    has=any(a['name'].startswith('electron-v') and 'loong64' in a['name'] for a in r.get('assets',[]))
+    if has: print(r['tag_name'])"
+```
+- 12-03 实测口径：共 9 档 = v26.6.10 / 27.3.11 / 28.3.3 / 29.4.6 /
+  30.5.1 / 31.7.7 / 32.3.3 / 33.4.6 / 34.3.4（每档均成套）。
+- 项目要的精确小版本没有时，就近取同大版本更高 patch 或降一档 LTS，
+  并核对内核代（Electron 34≈Chromium 132/Node 20，每跳大版本约 +2 Chromium 代）。
+- loongson 线追 upstream LTS 段，**当前天花板 v34**；upstream latest 已 45.x。
 - 项目 package.json 要 `electron: >34` → 没有现成 loong64 成品：
-  降级到 34/33/32（查上表）能跑就走降级路线（记录为版本妥协），
+  降级到上表能跑就走降级路线（记录为版本妥协），
   非要新版本 = 攻略/工单，不在本任务自造上游。
-- 选版本按项目 devDependencies 的精确值对 tag（v26/27/28/29/30/31/32/33/34 各有 patch 档）。
+- 选版本按项目 devDependencies 的精确值对 tag；表外新档出现 = 该命令
+  比本篇新，以命令为准。
 
 ## npm 安装链改写（@electron/get 的镜像钩子）
 electron npm 包本身是纯 JS+安装脚本；安装脚本按 `process.arch`（龙芯=loong64）
-拼产物名去 GitHub electron 仓库下载 → 404。改指 loongson 线即可：
+拼产物名去 GitHub electron 仓库下载 → 404。改指 loongson 线即可。
+**12-03 实测定式（两枚必带参数，缺一装不完）**：
 ```bash
-# 方式一（推荐，单次传参，不落全局配置）：
-ELECTRON_MIRROR="https://github.com/loongson/electron/releases/download/" npm install electron@34.3.4
-# 方式二（项目级 .npmrc）：
-#   electron_mirror=https://github.com/loongson/electron/releases/download/
+ELECTRON_MIRROR="https://github.com/loongson/electron/releases/download/" \
+electron_use_remote_checksums=1 \
+npm install electron@34.3.4 --registry https://registry.npmjs.org
 ```
-- 镜像 URL 语义：@electron/get 拼 `{mirror}v{版本}/{文件名}`，loongson 仓库
-  tag 与文件名和 upstream 完全同构，直接兼容。
-- 已下过的缓存会校验 integrity/文件名，换源后装失败先清 `~/.npm/_cacache` 与
-  `~/.cache/electron`。
-- pnpm/yarn 同理走各自的 config 单次传参，禁全局改 registry（nodejs-toolchain 同律）。
+- ELECTRON_MIRROR：@electron/get 拼 `{mirror}v{版本}/{文件名}`，loongson 仓库
+  tag 与文件名和 upstream 完全同构，直接兼容（纯 @electron/get 单测
+  download('34.3.4',{arch:'loong64',mirror}) → 下载+校验+入
+  ~/.cache/electron 全链实证）。
+- electron_use_remote_checksums=1【必带】：electron 包内置 checksums.json
+  只含官方架构，loong64 zip 查无散列直接
+  "No checksum found in checksum file"；此变量改走 release 页
+  SHASUMS256.txt（实测 loongson 线该文件齐全、纯 LF，兼容）。
+- --registry npmjs【必带】：loongnix 专源的 electron npm 包元数据被改毒
+  （extract-zip 依赖钉到不存在的 @electron-internal/extract-zip → 404）；
+  宿主 .npmrc 若全局指专源，不加此参数整单装不动。单次传参，不落全局。
+- 换源后装失败先清缓存：`~/.cache/electron` 与 `~/.npm/_cacache`。
+- pnpm/yarn 同理走各 config 单次传参，禁全局改 registry（nodejs-toolchain 同律）。
 
 ## native 模块（node-gyp/预编译件）
 - 每个 release 带 `node_headers.tar.gz`——注意文件名**不是** node-gyp 默认
@@ -69,6 +91,10 @@ ELECTRON_MIRROR="https://github.com/loongson/electron/releases/download/" npm in
   （nodejs-toolchain 的 PTY 教训同款）。
 
 ## 运行验证三件套（薄口径）
+0. **root 环境必带 `--no-sandbox`**（12-03 实测：裸跑第一条输出就是
+   `FATAL:electron_main_delegate.cc Running as root without --no-sandbox
+   is not supported`）——容器/root 宿主上所有 electron 命令（含 --version）
+   都要加；普通用户环境可省。
 1. `unzip` 后 `./electron --version` 输出目标版本（无显示环境此步仍应可跑，
    跑不动先补 GUI 依赖：ldd electron | grep "not found" 逐个对
    gtk3/libgbm/libnss3/alsa/libxkb 等，包名按当系源现查）；
@@ -82,6 +108,8 @@ ELECTRON_MIRROR="https://github.com/loongson/electron/releases/download/" npm in
 - 不要全局改 npm registry 绕 404（治标引新疾，见 nodejs-toolchain）
 - chromedriver/electron/headers 三件套混版本 = 玄学报错之源，同 tag 取齐
 
-（12-03 建档：源=github.com/loongson/electron API 实测清单；
+（12-03 建档+首单实测：源清单=github.com/loongson/electron API 逐档核实；
+安装链定式（镜像+remote checksums+npmjs registry 三参）与运行三件套
+（--no-sandbox / xvfb 开窗 / 标题断言）已在本机 loong64 全链跑通。
 "打包/headers 改名"两节姿势来自通用生态经验，龙芯现场未逐单实证——
-首单执行时把实测结果回写本节。）
+后续首单把实测结果回写本节。）
