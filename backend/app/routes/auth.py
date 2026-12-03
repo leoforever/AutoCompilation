@@ -4,6 +4,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timedelta
 import os
 import jwt
@@ -82,6 +83,15 @@ async def register(user_data: RegisterRequest, request: Request, db: Session = D
                                          User.reg_status == "rejected",
                                          User.deleted_at.is_(None)).first()
     if old_rejected:
+        # 防接管（12-03 收口）：复用旧行=覆写密码/资料，须证明"还是同一个人"
+        # ——同邮箱 或 同注册 IP 任一满足；否则拒（陌生人猜中用户名不能接管档案）
+        try:
+            _om = _json.loads(old_rejected.reg_meta or "{}")
+        except ValueError:
+            _om = {}
+        if old_rejected.email != user_data.email and _om.get("ip") != ip:
+            raise HTTPException(status_code=400,
+                                detail="该用户名为被驳回的申请，请使用原注册邮箱重新提交")
         # 驳回后自助改资料重新提交（拍板点B）：行复用，pending 重排队
         old_rejected.password_hash = password_hash
         old_rejected.email = user_data.email
@@ -123,7 +133,13 @@ async def register(user_data: RegisterRequest, request: Request, db: Session = D
                               "ip": ip}, ensure_ascii=False),
     )
     db.add(user)
-    db.flush()   # 拿 user_id
+    try:
+        db.flush()   # 拿 user_id
+    except IntegrityError:
+        # 兜底（12-03 收口）：预检与索引间竞态/漏网冲突 → 人话 400；
+        # 不冒 500（traceback 会把 bcrypt 哈希打进 backend.log）
+        db.rollback()
+        raise HTTPException(status_code=400, detail="注册信息冲突（邮箱或用户名已被占用），请修改后重试")
     log_audit(db, user_id=user.user_id, action="disclaimer_accepted", target_type="user",
               target_key=user_data.username,
               details=f"version={cur_ver} ip={ip}", request=request)

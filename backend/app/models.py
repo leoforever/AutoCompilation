@@ -491,8 +491,14 @@ def ensure_softdelete_columns():
     _safe_add_column("users", "reg_meta", "TEXT DEFAULT ''")
     with engine.begin() as conn:
         from sqlalchemy import text as _t1
-        conn.execute(_t1("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email_active "
-                         "ON users (email) WHERE email IS NOT NULL AND deleted_at IS NULL"))
+        # 邮箱部分唯一索引（12-03 收口：谓词补 reg_status<>'rejected'，
+        # 与 auth.register 预检同口径——被驳回的申请不占邮箱坑；
+        # 同邮箱"一在册+若干驳回档案"并存，按邮箱查人必须带 reg_status 条件）
+        _row = conn.execute(_t1("SELECT indexdef FROM pg_indexes WHERE indexname='ux_users_email_active'")).first()
+        if _row is None or "reg_status" not in _row[0]:
+            conn.execute(_t1("DROP INDEX IF EXISTS ux_users_email_active"))
+            conn.execute(_t1("CREATE UNIQUE INDEX ux_users_email_active ON users (email) "
+                             "WHERE email IS NOT NULL AND deleted_at IS NULL AND reg_status <> 'rejected'"))
 
 
 def seed_builtin_executor():
