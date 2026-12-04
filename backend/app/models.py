@@ -602,33 +602,7 @@ def init_db():
     _relax_auditlog_user_notnull()
     _ensure_audit_indexes()
     seed_builtin_executor()   # 多执行机池（11-26）：内置本机项幂等 seed（create_all 已建表）
-    # 种子数据：默认 target_system（缺了用户提交编译会报"系统不存在"）
-    _seed_default_target_systems()
     logger.info("Database initialized")
-
-
-def _seed_default_target_systems():
-    """seed 默认的目标系统（idempotent，已存在跳过）"""
-    defaults = [
-        {
-            "name": "openEuler 24.03 LTS",
-            "base_image": "loongnix-build:23.2",
-        },
-    ]
-    db = SessionLocal()
-    try:
-        for s in defaults:
-            existing = db.query(TargetSystem).filter(TargetSystem.name == s["name"]).first()
-            if existing:
-                continue
-            db.add(TargetSystem(name=s["name"], base_image=s["base_image"]))
-            logger.info("Seeded target_system: %s", s["name"])
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.warning("Seed target_systems failed: %s", e)
-    finally:
-        db.close()
 
 
 def get_db():
