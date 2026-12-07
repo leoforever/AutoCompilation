@@ -359,6 +359,11 @@ def stage3_create_container(state: TaskState, on_log: Optional[LogCallback] = No
         if _ehost:
             from app.services.executor_pool import client_for
             _rcli = client_for(_ehost)
+            # 12-04 真单首验定罪：原 happy path 没把远程客户端交给 cli——
+            # 容器静默建到 201 本机（stage5 拿 ssh 客户端找 → 404）。
+            # 单测只测选机没测"容器落哪台"，E2E 才咬出来。
+            if _rcli is not None:
+                cli = _rcli
             if _rcli is None:
                 # 远程机失联：冷却它，换下一台（一次）；再无候选才失败
                 try:
