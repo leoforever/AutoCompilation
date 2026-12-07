@@ -37,6 +37,10 @@ for r in json.load(sys.stdin):
 - 项目 package.json 要 `electron: >34` → 没有现成 loong64 成品：
   降级到上表能跑就走降级路线（记录为版本妥协），
   非要新版本 = 攻略/工单，不在本任务自造上游。
+  **措辞纪律**：NOTES/RUN.md 写"所需 vXX 超出 loongson 发布线天花板
+  （现 v34）故跳过 desktop"——严禁写成"Electron 无 loong64 发布线"
+  （12-07 dsh RUN.md 即误例：loongson 线成套 9 档 v26~v34 明明存在，
+  全称否定会误导后人放弃本可降档交付的桌面端）。
 - 选版本按项目 devDependencies 的精确值对 tag；表外新档出现 = 该命令
   比本篇新，以命令为准。
 

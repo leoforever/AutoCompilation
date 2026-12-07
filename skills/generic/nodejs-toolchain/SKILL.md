@@ -7,25 +7,37 @@ allowed-tools: [execute, read_file]
 
 # Node.js 工具链（龙芯 LoongArch）
 
+> 12-07 dsh 6D5C0F 修正三处旧论断：容器默认源=npmjs（非专源）、
+> loong64 件 npmjs/专源两家分治、版本线已到 v24/26。以本篇现文为准。
+
 ## 下载地址
 - 官方: https://unofficial-builds.nodejs.org/download/release/
 - 这是 Node.js 官方维护的非官方构建，专门覆盖小众架构（含 loong64）
 - 选择版本：node-vX.Y.Z-linux-loong64.tar.xz 或 .tar.gz
 
 ## 版本选择
-- 推荐 LTS 系列（v20.x / v22.x）
-- 不要用 EOL 版本（v18 以下多数已不再维护）
+- 按项目 engines 字段选：unofficial-builds 的 loong64 线实测覆盖 v18~v26.14
+  共 115 版（12-07 index.json 实录），最新 LTS 24.x（v24.23.0）artifacts+headers 全。
+- "推荐 v20/v22" 旧口径已废——dsh（engines ^24.22.3）实测 v24.23.0 直接可用。
+- TypeScript type-stripping 依赖的项目（tsx/tsdown 系）：至少 ≥24
+  （process.features.typescript === true，dsh 构建脚本硬性要求）。
 
-## npm 源（单一权威，强制）
-容器默认已配龙芯专源：https://registry.loongnix.cn:5873
-- 专源是 npmmirror 全量代理：普通包（纯 JS）同样可达；loong64 原生件（*-linux-loong64-gnu）独此一家
-- 仅 HTTPS（5873 端口），HTTP 不通
-- **不要用 npm/pnpm config set registry 改全局源**——改到公共源后，loong64 独门件必 404，
-  会误诊成"上游没有 loong64 支持"（2026-10 dsh 案实锤路径）
-异常处置（仅当专源本身不可达或明确缺该版本）：
-- 单点拉取优先：curl -sk 专源 tgz 直链装指定包，不动全局配置
-- 确需公共源时：`npm --registry https://registry.npmmirror.com install <包>` 单次传参，禁 config set
-- 专源查不到 *-linux-loong64-gnu 件 = 上游真没发布，走源码编译/找社区件分支，不是再换个源试
+## npm 源（12-07 dsh 实测修正：双源分工，旧"容器默认专源"论断作废）
+容器实际默认 registry = https://registry.npmjs.org ——loongnix/debian 系镜像
+**不预配专源**（旧文"容器默认已配"不实，宿主 ~/.npmrc 不会进容器）。分工原则：
+- **带 lock 的项目（pnpm-lock/package-lock）：主树必须走 npmjs**，
+  两条实锤理由（12-07 三发对照实验）：① 专源非全量镜像，普通件
+  大量 "no such package"（@img/sharp 本体实测查无），解析阶段就断粮；
+  ② 专源打过 loong64 补丁的件（sharp/rolldown 等）指纹≠npmjs 原值，
+  按 lock 安装必 EINTEGRITY（npm ci+sharp 当场复现 wanted…Ywn4
+  got…XgFQ）。注意纯 JS 包专源是原样透传指纹一致（acorn 三方比对
+  实证）——所以是"随机炸在补丁件与缺件上"，不是每包都炸。
+- 专源 https://registry.loongnix.cn:5873 的定位=**loong64 独有件 curl tgz
+  手铺**：直链拉包铺进 node_modules，不动全局配置；仅 HTTPS（5873 端口）。
+- 无 lock 的纯新装、或普通包提速：`--registry 专源` 单次传参可以；遇
+  integrity 不符退回 npmjs。禁 config set 全局改源（对带 lock 项目是自伤）。
+- 专源查无 *-linux-loong64 件时先别判"上游没有"——不少 loong64 件 npmjs
+  本来就有（分类见下节"loong64 原生件两分类"），两边都查再定。
 
 ## 安装方式
 ```
@@ -69,14 +81,63 @@ Unsupported platform 警告），装程"成功"、运行期才炸 Cannot find mo
 - 一般原生模块验收 = 加载断言即可：`timeout 30 node -e "const m=require('模块'); console.log(Object.keys(m))"`。
 - 前台服务器类（express listen 等）同理：后台起 → curl 断言 → kill。
 
+## loong64 原生件两分类（12-07 dsh 6D5C0F + 12-03 opencode E226A6 双案实测）
+**npmjs 也有（lock 内直接装得上，别绕专源）**：
+@esbuild/linux-loong64（0.21/0.25/0.28 系全有）、@koromix/koffi-linux-loong64、
+@rollup/rollup-linux-loong64-gnu、@typescript/typescript-linux-loong64。
+**专源独有（npmjs 404，curl tgz 手铺）**：
+@rolldown/binding-linux-loong64-gnu（1.1.1/1.2.7 专源成套）、
+lightningcss-linux-loong64-gnu（1.33.0；npmjs 整包 404）、
+@img/sharp-linux-loong64 + @img/sharp-libvips-linux-loong64（0.35.5/1.3.4）、
+node-addon-require-builtin-linux-loong64-gnu、
+opentui/core、tailwindcss/oxide、@parcel/watcher（此件连专源都 404——预算 stub）。
+**两边都无、必须源码编**：node-pty（prebuilds 无 loong64）——node-gyp
+  重编时 headers 走 unofficial-builds 常超时，定式：
+  `curl -fL --retry 5 -C - <headers.tar.gz>` 后台续传拿到本地后
+  `npm_config_tarball=<本地包> node-gyp rebuild`（6D5C0F 实测 7min 全解）。
+清点法不变（grep Unsupported platform/EBADPLATFORM 列名单），但对照本表
+分类处置，别再"独此一家"一刀切。
+
+## 交付=可安装形态时，补丁必须"布局无关"（12-07 dsh 血泪，最重要一条）
+pnpm 的 node_modules 是 `.pnpm/<pkg>@<ver>/node_modules/...` 严格 symlink 树；
+客户拿 npm tarball 装出来是平铺 `node_modules/<pkg>`。只修 .pnpm 路径的补丁，
+构建全绿、**交付即坏**（dsh 首轮 13 项验 3 挂全因于此）。定式：
+1. 补丁/铺件写成 `apply-loong64.sh <dir>`：以 `<dir>/node_modules` 为根、
+   按包存在性守卫、幂等；pnpm 树传 `node_modules/.pnpm/<pkg>@<v>/node_modules`
+   当根、npm 树直接传项目根，同一脚本通吃。
+2. 三件套验收必须在**干净消费者目录**做（npm install 交付 tarball 集），
+   不是在工作树里跑通就算——`verify-packed-install` 思路。
+3. loader 类补丁（sharp `dist/sharp.{cjs,mjs}` switch 补
+   `case "linux-loong64"` 之类）要进套件而不是记忆；@img 两件必须作
+   兄弟目录铺（sharp 的 RPATH 按 `../../sharp-libvips-.../lib` 相对找）。
+4. 套件内部解包一律 python3 tarfile（见 container-fperm-epm：tar -x 批量
+   chmod 撞 fchmodat2 seccomp；且 npm tgz 的 package/ 前缀用 tar
+   --strip-components 易铺错层）。
+
+## 老 docker(18.09) 容器解 Node 发行包
+`tar -xJf node-*.tar.xz` root 身份也报千条 `Cannot change mode`
+（fchmodat2 指纹）→ `fakeroot tar -xJf ...` 一次过（6D5C0F 实测）。
+
+## lefthook 类"仅开发期"二进制的正解
+上游脚本普遍带 CI 跳过分支（dsh 的 install-lefthook.mjs:622
+`process.env.CI==='true' → return`）。**先 grep 脚本找官方逃生门**，
+CI=true 环境变量走起——别急着改源码或造垫片。
+
 ## 注意事项
 - Electron / node-gyp 项目需要 C++ 工具链（见 toolchain-paths）
-- yarn / pnpm 同样以上述专源为准（pnpm 用 `pnpm config set registry` 指向专源，同样禁改公共源为全局）
+- pnpm 同样遵循上节双源分工：带 lock 项目主树走 npmjs（--frozen-lockfile
+  的 sha512 对得上），禁 config set 全局改源；核心场景（frozen install）
+  与 npm 同规
 
 ## 不要做
 - 不要直接 apt/dnf install nodejs（版本通常严重过时）
 - 不要混用 nvm 和系统 node（容易污染 PATH）
-- 不要把 npm/pnpm/yarn 的全局 registry 改成公共源（应急走 --registry 单次传参）
+- 不要把全局 registry 改来改去（config set 是禁区；单点需求走
+  --registry 单次传参或 curl tgz 手铺）
+- 不要在带 lock 的项目上主树强行走专源（缺件查无此包 + 补丁件
+  指纹漂移 EINTEGRITY，两类随机炸均有 12-07 实测复现）
+- 不要把"npmjs 没有某 loong64 包"直接写成"loong64 无发布线"——
+  先查专源、再查 loongson GitHub 发布线、再分档判（见 electron-toolchain）
 
 ## Bun 生态移植（12-03 opencode E226A6 全案实测，25.1-rc1 deb 镜像）
 
