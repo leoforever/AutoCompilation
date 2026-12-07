@@ -83,7 +83,7 @@
         <el-table-column label="适用系统" width="120">
           <template #default="{ row }">
             <span class="muted">
-              {{ row.system_ids?.length ? row.system_ids.length + ' 个' : '全部' }}
+              {{ row.system_ids?.includes('all') ? '全部(含新建)' : row.system_ids?.length ? row.system_ids.length + ' 个' : '全部' }}
             </span>
           </template>
         </el-table-column>
@@ -158,6 +158,10 @@
                        :type="groupState(skillForm.system_ids, g)==='full' ? 'primary' : (groupState(skillForm.system_ids, g)==='part' ? 'warning' : 'default')"
                        @click="skillForm.system_ids = toggleGroup(skillForm.system_ids, g)">
               {{ g.label }} ×{{ g.ids.length }}
+            </el-button>
+            <el-button size="small" plain :type="skillForm.system_ids.includes('all') ? 'success' : 'default'"
+                       @click="skillForm.system_ids = skillForm.system_ids.includes('all') ? skillForm.system_ids.filter((x: any) => x !== 'all') : ['all']">
+              全部含新建(all)
             </el-button>
             <el-button size="small" text @click="skillForm.system_ids = []">清空=通用</el-button>
           </div>
@@ -253,6 +257,10 @@
                    @click="bulkIds = toggleGroup(bulkIds, g)">
           {{ g.label }} ×{{ g.ids.length }}
         </el-button>
+        <el-button size="small" plain :type="bulkIds.includes('all') ? 'success' : 'default'"
+                   @click="bulkIds = bulkIds.includes('all') ? bulkIds.filter((x: any) => x !== 'all') : ['all']">
+          全部含新建(all)
+        </el-button>
         <el-button size="small" text @click="bulkIds = []">清空=通用</el-button>
       </div>
       <div style="margin-top:10px">
@@ -341,27 +349,28 @@ const archGroups = computed(() => {
 const archRest = computed(() => systems.value.filter((s) => !s.pkg_format))
 
 // 组三态：full=全勾 part=部分 none=未勾（chip 配色用）
-function groupState(ids: number[], g: { ids: number[] }): "full" | "part" | "none" {
+function groupState(ids: (number | string)[], g: { ids: number[] }): "full" | "part" | "none" {
   const hit = g.ids.filter((x) => ids.includes(x)).length
   return hit === 0 ? "none" : hit === g.ids.length ? "full" : "part"
 }
 // 点组：未全勾→整组并入；已全勾→整组移出（快捷不霸权，手勾区仍可减）
 // 返回新数组（调用方显式赋值）——不就地 splice：嵌套 ref 数组的代理引用
 // 与模板 v-model 绑定不同源，就地改会"点了没反应"（11-27 实测教训）
-function toggleGroup(target: number[], g: { ids: number[] }): number[] {
+function toggleGroup(target: (number | string)[], g: { ids: number[] }): (number | string)[] {
   const st = groupState(target, g)
   const set = new Set(target)
   if (st === "full") g.ids.forEach((x) => set.delete(x))
   else g.ids.forEach((x) => set.add(x))
   return [...set]
 }
-function sysNameById(id: number) {
+function sysNameById(id: number | string) {
+  if (id === 'all') return '全部系统(含新建)'
   return systems.value.find((s) => s.system_id === id)?.name || `#${id}`
 }
 
 // 批量设置适用系统
 const bulkVisible = ref(false)
-const bulkIds = ref<number[]>([])
+const bulkIds = ref<(number | string)[]>([])
 const bulkSaving = ref(false)
 const selNames = computed(() => sel.value.map((x) => x.name).join("、"))
 function showBulk() {
@@ -419,7 +428,7 @@ const skillForm = ref({
   type: 'generic' as 'generic' | 'specific',
   version: '',
   description: '',
-  system_ids: [] as number[],
+  system_ids: [] as (number | string)[],   // 12-04 丙案：可含 'all' 通配
   skill_content: '',
   script_content: '',
 })

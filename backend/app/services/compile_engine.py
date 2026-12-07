@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from app.config import get_cfg, get_settings
 from app.models import CompileTask, TaskStatus, SessionLocal
 from app.services.docker_backend import DockerBackend, get_docker_client
-from app.services.skill_loader import get_skills_paths, SKILLS_DIR_HOST, SKILLS_DIR_CONTAINER
+from app.services.skill_loader import get_skills_paths, SKILLS_DIR_HOST, SKILLS_DIR_CONTAINER, ensure_skill_view
 
 
 # ==================== AI / Engine 配置 ====================
@@ -471,7 +471,10 @@ def stage3_create_container(state: TaskState, on_log: Optional[LogCallback] = No
             str(container_work): {"bind": state["container_work_dir"], "mode": "rw"},
         }
         if SKILLS_DIR_HOST.exists():
-            volumes[str(SKILLS_DIR_HOST)] = {"bind": SKILLS_DIR_CONTAINER, "mode": "ro"}
+            # 12-04 甲案：按系统裁物理视图（不可见篇容器内根本不存在，
+            # shell/grep 旁路一并封死）；懒建+指纹版本，变更零扰动
+            _sk_src = ensure_skill_view(state.get("system_id"))
+            volumes[str(_sk_src)] = {"bind": SKILLS_DIR_CONTAINER, "mode": "ro"}
         # 产物复用库挂载（期二 11-04）：/work/cache(ro 系统池)+/work/cache_out(rw 晋升口)
         # 失败只 warn 降级——复用是增益不是依赖（总设计公理）
         from app.services.artifact_lib import cache_volumes

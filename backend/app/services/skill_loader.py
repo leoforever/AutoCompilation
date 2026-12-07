@@ -127,24 +127,118 @@ def skill_exclusion_paths(system_id, container_root: "str | None" = None) -> lis
         sid = int(system_id)
     except (TypeError, ValueError):
         return []
-    import json as _j
     from app.models import SessionLocal, Skill
     excl = []
     cr = container_root or SKILLS_DIR_CONTAINER
     pdb = SessionLocal()
     try:
         for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None)).all():
-            raw = str(sk.system_ids or "")
-            try:
-                ids = _j.loads(raw) if raw else []
-            except ValueError:
-                ids = []
-            ids = [int(x) for x in ids if str(x).lstrip("-").isdigit()]
-            if ids and sid not in ids:
+            # 12-04 丙案：与视图构建同一裁决（_ids_allows），
+            # 避免两处语义漂移（旧版把 'all' 混排名单误读为枚举）
+            if not _ids_allows(str(sk.system_ids or ""), sid):
                 excl.append(f"{cr}/{sk.type}/{sk.name}")
     finally:
         pdb.close()
     return excl
+
+
+# ==================== per-system 技能视图（12-04 甲案） ====================
+# 背景：整树 bind + ls 投影闸 = shell 旁路物理失明失败（T-…6479FE 案）。
+# 治法：建容器前按 system_id 裁一棵物理视图树，bind 源=视图——
+# 不可见篇在容器里【不存在】，grep/cat 也翻不出来。
+# 语义（与 skill_exclusion_paths 闸同源）：
+#   空清单 = 全部系统适用（含未来新建——丙案：generic 层清空，
+#   新系统不再被显式枚举名单排除在外）；"all" 字符串同义宽容。
+#   DB 无行（磁盘新篇未 reconcile）放行——失效模式只许"少一条"。
+#   system_id 非法/为空 → 返回全树（工单/问答台路径不变）。
+SKILLS_VIEWS_DIR = SKILLS_DIR_HOST.parent / "skills-views"
+
+
+def _ids_allows(raw: str, sid: int) -> bool:
+    """system_ids 列值 → 本系统是否可见（空/含 all = 可见）"""
+    try:
+        ids = json.loads(raw) if raw else []
+    except ValueError:
+        ids = []
+    if not isinstance(ids, list) or not ids:
+        return True
+    if any(str(x).strip().lower() == "all" for x in ids):
+        return True
+    return any(str(x) == str(sid) for x in ids)
+
+
+def _visible_skill_dirs(system_id, pdb) -> "set[tuple[str, str]] | None":
+    """磁盘为准枚举 (type, name)；DB 行裁决可见性。
+    返回 None = 不过滤（无效 system_id，调用方挂全树）。"""
+    from app.models import Skill
+    if system_id is None or str(system_id).strip() == "":
+        return None
+    try:
+        sid = int(system_id)
+    except (TypeError, ValueError):
+        return None
+    db_rows = {str(sk.name): str(sk.system_ids or "")
+               for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None)).all()}
+    vis = set()
+    for layer in ("generic", "specific"):
+        d = SKILLS_DIR_HOST / layer
+        if not d.is_dir():
+            continue
+        for sd in d.iterdir():
+            if not (sd.is_dir() and (sd / "SKILL.md").is_file()):
+                continue
+            raw = db_rows.get(sd.name)
+            if raw is None or _ids_allows(raw, sid):   # 无行=放行
+                vis.add((layer, sd.name))
+    return vis
+
+
+def ensure_skill_view(system_id) -> Path:
+    """按系统取（或懒建）物理视图目录，返回 bind 源路径。
+    版本目录 = <views>/<sid>/<fp16>/，指纹涵盖可见集+内容 mtime；
+    变更开新版本而非改写旧目录——在跑容器的 bind（旧 inode）不受扰。
+    构建失败 → 回退全树（宁泄漏不拦路，闸层仍双保险）。"""
+    from app.models import SessionLocal
+    if not SKILLS_DIR_HOST.exists():
+        return SKILLS_DIR_HOST
+    import hashlib
+    pdb = SessionLocal()
+    try:
+        vis = _visible_skill_dirs(system_id, pdb)
+        if vis is None:
+            return SKILLS_DIR_HOST
+        h = hashlib.md5()
+        for layer, name in sorted(vis):
+            mt = (SKILLS_DIR_HOST / layer / name / "SKILL.md").stat().st_mtime_ns
+            h.update(f"{layer}/{name}:{mt}\n".encode())
+        fp = h.hexdigest()[:16]
+        view = SKILLS_VIEWS_DIR / str(int(system_id)) / fp
+        if (view / ".built").is_file():
+            return view
+        view.parent.mkdir(parents=True, exist_ok=True)
+        tmp = view.with_name(view.name + ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        for layer, name in sorted(vis):
+            (tmp / layer).mkdir(parents=True, exist_ok=True)
+            shutil.copytree(SKILLS_DIR_HOST / layer / name, tmp / layer / name)
+        for layer in ("generic", "specific"):   # 空层也建目录（bind 契约）
+            (tmp / layer).mkdir(exist_ok=True)
+        (tmp / ".built").write_text(datetime.now().isoformat())
+        if view.exists():
+            shutil.rmtree(view, ignore_errors=True)
+        os.replace(tmp, view)
+        # 轻量 GC：每系统最多留 3 版（在跑容器可能还bind着旧版）
+        vers = sorted((d for d in view.parent.iterdir() if d.is_dir()),
+                      key=lambda d: d.stat().st_mtime, reverse=True)
+        for old in vers[3:]:
+            shutil.rmtree(old, ignore_errors=True)
+        logger.info("skill view 就绪 system=%s 可见%d篇 fp=%s", system_id, len(vis), fp)
+        return view
+    except Exception as e:
+        logger.warning("skill view 构建失败(%s)，回退全树挂载", e)
+        return SKILLS_DIR_HOST
+    finally:
+        pdb.close()
 
 
 def write_skill_to_disk(skill_type: str, skill_name: str, content: str,

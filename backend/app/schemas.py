@@ -3,7 +3,7 @@ Pydantic schemas for request/response validation
 """
 import json
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Union
 from datetime import datetime
 from app.models import CompileMode, TaskStatus, TicketStatus, ExperienceStatus, UserRole
 
@@ -362,7 +362,7 @@ class SkillCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     type: str = Field(..., pattern="^(generic|specific)$")
     description: Optional[str]
-    system_ids: List[int]
+    system_ids: List[Union[int, str]]   # 12-04 丙案：兼容 "all" 通配（含未来新建系统）
     # version 列 String(20)：schema 先拦超长，防 DB 层"值太长"500（同 SkillUpdate，2026-10-21）
     version: Optional[str] = Field(None, max_length=20)
     skill_content: str
@@ -374,7 +374,7 @@ class SkillUpdate(BaseModel):
     # 前端编辑表单不带 is_active/部分字段 → 422 Field required → 用户端显示"网络错误"（2026-10-21 事故）
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     description: Optional[str] = None
-    system_ids: Optional[List[int]] = None
+    system_ids: Optional[List[Union[int, str]]] = None   # "all" 通配见 SkillCreate（12-04 丙案）
     # version 列 String(20)：超长会在 DB 层炸 500"值太长了(20)"（2026-10-21 实测），schema 先拦成 422 可读错误
     version: Optional[str] = Field(None, max_length=20)
     is_active: Optional[bool] = None
@@ -389,7 +389,7 @@ class SkillResponse(BaseModel):
     description: Optional[str]
     # system_ids 持久化时是 JSON 字符串（'[]' / '[1,2]'），model_validate 直接拿 ORM
     # 字段会是 str。接受 str/None/list，缺省空 list。
-    system_ids: List[int] = []
+    system_ids: List[Union[int, str]] = []   # 12-04：可含 "all" 通配项
     version: Optional[str]
     is_active: bool
     source: Optional[str] = "admin"  # admin | experience
@@ -404,18 +404,24 @@ class SkillResponse(BaseModel):
     @field_validator("system_ids", mode="before")
     @classmethod
     def _parse_system_ids(cls, v):
+        def _one(x):
+            try:
+                return int(x)
+            except (ValueError, TypeError):
+                s = str(x).strip().lower()
+                return "all" if s == "all" else None   # 12-04：'all' 通配保真，杂值丢弃
         if v is None or v == "":
             return []
         if isinstance(v, str):
             try:
                 parsed = json.loads(v)
                 if isinstance(parsed, list):
-                    return [int(x) for x in parsed]
+                    return [y for y in (_one(x) for x in parsed) if y is not None]
             except (json.JSONDecodeError, ValueError, TypeError):
                 return []
             return []
         if isinstance(v, list):
-            return [int(x) for x in v]
+            return [y for y in (_one(x) for x in v) if y is not None]
         return []
 
 
