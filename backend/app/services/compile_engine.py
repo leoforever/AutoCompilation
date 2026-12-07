@@ -523,6 +523,40 @@ def stage3_create_container(state: TaskState, on_log: Optional[LogCallback] = No
 
 
 # ==================== 阶段 4a ====================
+def _rescue_describe_tags(state, src_dir, on_log) -> None:
+    """12-07 stage4a tag 条件补刀（TODO 技术债，depth50 方案实测证伪后定案）：
+    浅克隆无 tag → setuptools-scm 类项目（vllm 四单实测每单考古 10~15min）
+    在容器里三拍子试错。平台前移成一条正确命令：describe FAIL 才
+    fetch --tags --deepen=400（不够再 1600），命中即停；不吃 tag 的
+    项目 describe 首试即过或本就无需，零成本。全程容错——补刀失败
+    绝不拦路（agent 仍可自救，行为退回旧状）。"""
+    def _desc():
+        try:
+            r = subprocess.run(["git", "-C", str(src_dir), "describe", "--tags"],
+                               capture_output=True, text=True, timeout=20)
+            return (r.stdout or "").strip() if r.returncode == 0 else ""
+        except Exception:
+            return "SKIP"   # git 缺失/超时等异常：不补刀不拦路
+    if _desc():
+        return
+    for _dp in (400, 1600):
+        _t0 = time.time()
+        try:
+            fr = subprocess.run(["git", "-C", str(src_dir), "fetch", "-q",
+                                 "--tags", f"--deepen={_dp}", "origin"],
+                                capture_output=True, text=True, timeout=600)
+        except Exception:
+            return
+        if fr.returncode != 0:
+            _log(state, "warn", f"[阶段4a] tag 补刀 fetch 失败(rc={fr.returncode})，交 agent 自救", on_log)
+            return
+        d = _desc()
+        if d:
+            _log(state, "info", f"[阶段4a] tag 补刀成功: {d}（deepen={_dp}，{time.time()-_t0:.0f}s）", on_log)
+            return
+    _log(state, "warn", "[阶段4a] tag 补刀两档均未命中 tag（仓库可能确实无 tag），继续", on_log)
+
+
 def stage4a_fetch_source_on_host(state: TaskState, on_log: Optional[LogCallback]) -> TaskState:
     """宿主机侧：把源码下载/解压到 container_work/src/
 
@@ -625,6 +659,9 @@ def stage4a_fetch_source_on_host(state: TaskState, on_log: Optional[LogCallback]
             _log(state, "info", f"[阶段4a] 完成: commit={out[:8]}", on_log)
         except Exception as e:
             _log(state, "warn", f"[阶段4a] 读 commit hash 失败: {e}", on_log)
+        # tag 条件补刀（12-07，见 _rescue_describe_tags 注释）——
+        # 放在 commit 读取后：clone/复用两路共用此单点，全程容错
+        _rescue_describe_tags(state, src_dir, on_log)
 
         state["host_src_dir"] = str(src_dir)
         return state
