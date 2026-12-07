@@ -81,6 +81,17 @@ Unsupported platform 警告），装程"成功"、运行期才炸 Cannot find mo
 - 一般原生模块验收 = 加载断言即可：`timeout 30 node -e "const m=require('模块'); console.log(Object.keys(m))"`。
 - 前台服务器类（express listen 等）同理：后台起 → curl 断言 → kill。
 
+## pnpm 12 起是"原生二进制"包（12-07 hermes 9A998A 实测）
+pnpm≥12 主包 tgz 内是 ELF 二进制 loader，按 @pnpm/exe.<os>-<arch>
+分发平台件——**loong64 有货且发在 npmjs**：@pnpm/exe.linux-loong64
+实测版本线 12.23.0/12.24.0/12.25.0/12.25.1/12.26.0/12.27.0
+（比 npmjs 主包 latest 还新）。仓库 packageManager 钉的精确版
+（如 12.15.0）没有 loong64 件时：就近升 12.2x+，别回退 pnpm 10
+（JS 版，10.34.9 实测可用但形态不同、非上游意图）。
+npm i -g 装 pnpm@12.27.0 直接得 loong64 可执行（install.js
+自动拉 exe 包）；`--ignore-scripts` 时手动把 package/pnpm
+ELF 链进 bin 即可。
+
 ## loong64 原生件两分类（12-07 dsh 6D5C0F + 12-03 opencode E226A6 双案实测）
 **npmjs 也有（lock 内直接装得上，别绕专源）**：
 @esbuild/linux-loong64（0.21/0.25/0.28 系全有）、@koromix/koffi-linux-loong64、
@@ -97,6 +108,10 @@ opentui/core、tailwindcss/oxide、@parcel/watcher（此件连专源都 404—�
   `npm_config_tarball=<本地包> node-gyp rebuild`（6D5C0F 实测 7min 全解）。
 清点法不变（grep Unsupported platform/EBADPLATFORM 列名单），但对照本表
 分类处置，别再"独此一家"一刀切。
+**晋升记账纪律**（12-07 9A998A 6 件拒收教训）：npm 原生件 tgz/ELF
+送 cache_out 时，meta.json 的 toolchain 必须带 **node**（连带
+glibc/gcc）版本键、kind 别写 tool（白名单外必拒）——写全了
+rolldown/lightningcss/pnpm 这类件本来能进货架，下一单免重拉。
 
 ## 交付=可安装形态时，补丁必须"布局无关"（12-07 dsh 血泪，最重要一条）
 pnpm 的 node_modules 是 `.pnpm/<pkg>@<ver>/node_modules/...` 严格 symlink 树；

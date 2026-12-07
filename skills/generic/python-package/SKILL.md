@@ -225,6 +225,27 @@ which python3
 python3 -c "import struct; print(struct.calcsize('P') * 8)"  # 应为 64
 ```
 
+## 自构建 CPython 交付定式（12-07 hermes 9A998A 三进宫教训，35min 学费）
+需要给 bundle 带一个自带 CPython（目标 python lpypi 无轮子/版本
+超系统）时，一次做对三件事：
+1. **rpath 分两步**：configure 用绝对路径
+   `LDFLAGS=-Wl,-rpath,/opt/hermes/runtime/lib` 编译（$ORIGIN
+   直接写进 build 期会让解释器在原地都跑不起来，实测多烧一整轮
+   make -j32）；**装完后**用 patchelf 批量
+   `--set-rpath '$ORIGIN/../lib'` 改 bin/ 与 lib/ 全 ELF 做重定位。
+2. **瘦身必做**：make install 后删 runtime/lib/python3.14/ 下
+   `test/`（162MB）、`config-*/`（266MB 静态库）、idlelib、
+   __pycache__——565MB → 88MB，hermes/bin 启动器一切照常。
+3. **重定位验收=拆腿测试**：`mv /opt/hermes/runtime
+   runtime.off`（或整个 tree 拷去 /tmp 改名）再跑 bin 入口与
+   venv python——过不了说明还有绝对路径依赖，别交付。
+配套：lpypi 对超出其 wheel 世代（如 cp314）的生态=零轮子，
+Rust 系依赖（pydantic-core/jiter/cryptography/watchfiles）全走
+sdist+maturin 现编——**货架 rust-1.99 必须 PATH 前置**（rustup
+自动新版给 loongarch 传 -Wl,--no-rosegment，binutils 2.41 不认，
+跨栈第三次复现）；headers 类小包 pip 反复超时用 `curl -C -`
+断点续传再本地喂。
+
 ## 验证方法
 
 ```bash
