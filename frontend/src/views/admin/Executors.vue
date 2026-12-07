@@ -19,10 +19,10 @@
             <el-tag v-if="row.is_builtin" size="small" type="info" style="margin-left:6px">内置</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="地址" min-width="200">
+        <el-table-column label="服务器 IP" min-width="150">
           <template #default="{ row }">
-            <code v-if="row.docker_host" class="host-code">{{ row.docker_host }}</code>
-            <span v-else class="muted">本机 docker socket</span>
+            <code v-if="row.docker_host" class="host-code">{{ ipOf(row.docker_host) }}</code>
+            <span v-else class="muted">本机</span>
           </template>
         </el-table-column>
         <el-table-column label="架构" width="120">
@@ -95,9 +95,9 @@
         <el-form-item label="名称" required>
           <el-input v-model="form.name" placeholder="如：10.40.80.91 试验田" maxlength="64" />
         </el-form-item>
-        <el-form-item label="Docker 地址" required>
-          <el-input v-model="form.docker_host" placeholder="ssh://root@10.40.80.91" maxlength="255" />
-          <div class="form-hint">ssh 隧道起步（免密先行，远端零配置）；留空=本机——但本机已是内置项，勿重复登记</div>
+        <el-form-item label="服务器 IP" required>
+          <el-input v-model="form.ip" placeholder="如：10.40.80.91" maxlength="255" />
+          <div class="form-hint">只填 IP，连接方式平台后台自动处理（免密先行，远端零配置）；本机已是内置项，勿重复登记</div>
         </el-form-item>
         <el-form-item label="架构">
           <el-select v-model="form.arch" style="width:100%">
@@ -157,31 +157,33 @@ async function load() {
 
 const dlgVisible = ref(false)
 const isEdit = ref(false)
-const form = ref({ id: 0, name: '', docker_host: '', arch: 'loongarch64', nproc: 0, imagesText: '', note: '' })
+const form = ref({ id: 0, name: '', ip: '', arch: 'loongarch64', nproc: 0, imagesText: '', note: '' })
+// docker_host→裸 IP 展示（登记时后端自动拼 ssh://root@，前端不露内部格式）
+function ipOf(h: string): string { return h.replace(/^ssh:\/\/([^@]+@)?/, '') }
 
 function showAdd() {
   isEdit.value = false
-  form.value = { id: 0, name: '', docker_host: '', arch: 'loongarch64', nproc: 0, imagesText: '', note: '' }
+  form.value = { id: 0, name: '', ip: '', arch: 'loongarch64', nproc: 0, imagesText: '', note: '' }
   dlgVisible.value = true
 }
 function showEdit(row: any) {
   isEdit.value = true
   form.value = {
-    id: row.id, name: row.name, docker_host: row.docker_host, arch: row.arch,
+    id: row.id, name: row.name, ip: ipOf(row.docker_host || ''), arch: row.arch,
     nproc: row.nproc || 0, imagesText: (row.images || []).join('\n'), note: row.note || '',
   }
   dlgVisible.value = true
 }
 
 async function save() {
-  if (!form.value.name.trim() || !form.value.docker_host.trim()) {
-    ElMessage.warning('名称与地址必填'); return
+  if (!form.value.name.trim() || !form.value.ip.trim()) {
+    ElMessage.warning('名称与服务器 IP 必填'); return
   }
   saving.value = true
   try {
     const payload: any = {
       name: form.value.name.trim(),
-      docker_host: form.value.docker_host.trim(),
+      docker_host: form.value.ip.trim(),   // 裸 IP，后端自动规范为 ssh://root@IP
       arch: form.value.arch,
       nproc: form.value.nproc || 0,
       images: form.value.imagesText.split('\n').map((x) => x.trim()).filter(Boolean),

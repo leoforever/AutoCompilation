@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timedelta
 import json
+import re
 import time
 from pathlib import Path
 import bcrypt
@@ -1230,11 +1231,16 @@ async def create_executor(body: ExecutorCreate, request: Request,
     from app.services.executor_pool import client_for
     if db.query(Executor).filter(Executor.name == body.name).first():
         raise HTTPException(status_code=400, detail=f"名称已存在: {body.name}")
-    if body.docker_host:
-        if client_for(body.docker_host) is None:
+    _h = body.docker_host.strip()
+    if _h:
+        # 12-04 简化：页面只填服务器 IP——裸 IP（v4[:端口]）自动补
+        # ssh://root@ 前缀；已是完整 URI（ssh://、tcp://…）原样保留
+        if re.fullmatch(r"[\d.]+(:\d+)?", _h):
+            _h = f"ssh://root@{_h}"
+        if client_for(_h) is None:
             raise HTTPException(status_code=400,
                                 detail="连接失败：docker API 不可达（检查 ssh 免密/地址/docker 服务）")
-    e = Executor(name=body.name.strip(), docker_host=body.docker_host.strip(),
+    e = Executor(name=body.name.strip(), docker_host=_h,
                  arch=(body.arch or "loongarch64").strip().lower(),
                  images=_j.dumps([i.strip() for i in body.images if i.strip()]),
                  nproc=body.nproc, note=body.note.strip(), status="online")
