@@ -203,6 +203,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import api from '@/utils/request'
 import { getAuthToken } from '@/utils/authToken'
+import { useAuthStore } from '@/stores/auth'
 import { parseServerDate } from '@/utils/datetime'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchArtifactDownload } from '@/utils/download'
@@ -335,6 +336,7 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 
 // 任务 ID 持久化 key（切走再切回恢复用）
 const TASK_STORAGE_KEY = 'workbench:task_id'
+const auth = useAuthStore()   // 12-04：断点恢复所有权闸用
 
 // ============== 页面挂载：恢复上次任务 ==============
 // 回表单（11-19 B1 拍板）：视图复位≠任务终止——在途后台照跑，随时可从
@@ -362,6 +364,12 @@ async function restoreFromTaskId(taskId: string): Promise<boolean> {
     const r: any = await api.get(`/compile/tasks/${taskId}`)
     const t = r?.data
     if (!t) return false
+    // 12-04 语义闸：断点恢复只认自己名下的任务（Workbench=自己的
+    // 工作区，admin 监管走任务管理台账页）。残键/脏键一律清掉走空白态
+    if (auth.user?.user_id != null && t.user_id != null && Number(t.user_id) !== Number(auth.user.user_id)) {
+      sessionStorage.removeItem(TASK_STORAGE_KEY)
+      return false
+    }
     // 拉完整日志文件（artifacts/{id}/build.log）
     let logText = ''
     const token = getAuthToken()

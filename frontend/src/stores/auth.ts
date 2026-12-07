@@ -59,6 +59,10 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     user.value = null
     clearAuthToken()
+    // 12-04：断点恢复键跨账号串门根治①——同标签页换号登录时
+    // sessionStorage 残键会把上个用户的在途任务端进工作台
+    Object.keys(sessionStorage).filter(k => k.startsWith('workbench:'))
+      .forEach(k => sessionStorage.removeItem(k))
   }
 
   async function fetchMe() {
