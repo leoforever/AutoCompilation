@@ -110,7 +110,10 @@ _META_REQUIRED = ("name", "version", "kind", "toolchain")
 _TC_BY_KIND = {
     "whl": ["python"],
     "node_binding": ["node"],
-    "so": ["gcc", "glibc"], "a": ["gcc", "glibc"], "binary": ["glibc", "gcc"],
+    "so": ["gcc", "glibc"], "a": ["gcc", "glibc"],
+    # 甲修（12-07 pnpm 案）：node 生态预编译 ELF（pnpm/bun 二进制等）
+    # 天然上下文是 node 版本，硬逼填 gcc 反失真——node 键并列接受
+    "binary": ["glibc", "gcc", "node"],
     "rpm": ["glibc"], "deb": ["glibc"], "tgz": ["node", "python", "gcc"], "tool": ["version_any"],
 }
 
