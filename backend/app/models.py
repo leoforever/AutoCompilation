@@ -263,6 +263,24 @@ class CompileTask(Base):
     experience = relationship("Experience", back_populates="task", uselist=False)
 
 
+class TaskLedger(Base):
+    """任务机器台账（12-08 压缩免疫架构 L2，docs/context-compression-immunity-design.md §6）：
+    引擎在既有里程碑点代笔记录，agent 经 get_task_ledger()/system 投影读取。
+    设计对立点：摘要=让 LLM 回忆（有损），台账=平台记录（无损、机器代笔、
+    agent 躺平账也在）。行量级=每任务几十条，暂不建 FK（retry 复制简单）。"""
+    __tablename__ = "task_ledger"
+
+    id = Column(Integer, primary_key=True, index=True)
+    task_id = Column(String(50), index=True, nullable=False)
+    ts = Column(DateTime, default=datetime.utcnow, nullable=False)   # 全链 naive UTC
+    kind = Column(String(20), nullable=False)   # stage|artifact|verify|skill|promote
+    event = Column(String(300), nullable=False)  # 事件名/关键行（≤300）
+    detail = Column(Text, default="")            # 关键数值原文（文件名/计数/结论）
+
+    def __repr__(self):
+        return f"<TaskLedger {self.task_id} {self.kind} {self.event[:40]}>"
+
+
 class Executor(Base):
     """执行机登记表（多执行机池，11-26 设计档 §五①/§八/§五注）：
     控制机=内置项 is_builtin（本机 docker unix socket，永远在线，选机兜底）；

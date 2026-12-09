@@ -764,6 +764,9 @@ def stage5_run_agent(state: TaskState, on_log: Optional[LogCallback]) -> TaskSta
 1. 看 Skills 清单，找最匹配的（专用 Skill → generic 工具链 → generic 错误经验）
 2. 命中后 read_file 读全文，按攻略执行
 3. 编译失败再读通用错误类 Skill
+4. 长任务中对自己"干到哪了"有任何不确定（产物名/版本/已做步骤/验证状态），
+   调 get_task_ledger() 取平台机器台账的精确账——它是引擎代笔的事实源，
+   比回忆对话可靠；凭记忆猜进度是返工的最大来源
 
 ## 产物输出（强制 — 系统约定）
 **所有编译产物必须最终放到 `/work/output/`，这是 worker 收集产物的唯一路径**。
@@ -843,13 +846,28 @@ def stage5_run_agent(state: TaskState, on_log: Optional[LogCallback]) -> TaskSta
                                               on_log=on_log)
         except Exception as _ge:
             _log(state, "warn", f"[阶段5] GreenGate 初始化失败（闸门关闭，主流程不受影响）: {_ge}", on_log)
+    _imm = None
+    _agent_tools = []
+    try:
+        from app.services.immunity import ImmunityMiddleware, make_ledger_tool
+        _imm = ImmunityMiddleware(
+            state.get("task_id"), software=state.get("software_name", ""),
+            system_name=state.get("system_name", ""),
+            src_dir=f"{state.get('container_work_dir', '/work')}/src",
+            output_dir=state.get("output_dir", "/work/output"))
+        _agent_tools = [make_ledger_tool(state.get("task_id"))]   # additive，不顶内置
+    except Exception as _ie:
+        _log(state, "warn", f"[阶段5] 免疫通道初始化失败（主流程不受影响）: {_ie}", on_log)
+    _mws = [m for m in (_green_gate, _imm) if m is not None]
     agent = create_deep_agent(
         model=llm,
         system_prompt=system_prompt,
         backend=backend,
         skills=_skills_paths,
-        **({"middleware": [_green_gate]} if _green_gate else {}),
+        **({"tools": _agent_tools} if _agent_tools else {}),
+        **({"middleware": _mws} if _mws else {}),
     )
+    state["_immunity"] = _imm   # skill 命中钩子据此刷新路径钉
 
     _log(state, "info", f"[阶段5] DeepAgent 启动, skills={len(_skills_paths)}", on_log)
 
@@ -1271,14 +1289,32 @@ def _scan_stage5_marks(text: str, st: dict, on_log=None) -> None:
     if _MARK_COMPILED in text and not st.get("compiled_ok"):
         st["compiled_ok"] = True
         _log(st, "success", "[阶段5-编译] ✓ 完成", on_log)
+        try:
+            from app.services.immunity import ledger_add, KIND_ARTIFACT
+            ledger_add(st.get("task_id"), KIND_ARTIFACT, "AI 声明产物就绪",
+                       text.split(_MARK_COMPILED, 1)[1].strip().splitlines()[0][:200] if _MARK_COMPILED in text else "")
+        except Exception:
+            pass
     if _MARK_VERIFIED_OK in text and st.get("verified_ok") is None:
         st["verified_ok"] = True
         st["verified_failed"] = False
         _log(st, "success", "[阶段5-验证] ✓ 通过", on_log)
+        try:
+            from app.services.immunity import ledger_add, KIND_VERIFY
+            ledger_add(st.get("task_id"), KIND_VERIFY, "验证通过",
+                       text.split(_MARK_VERIFIED_OK, 1)[1].strip().splitlines()[0][:200] if _MARK_VERIFIED_OK in text else "")
+        except Exception:
+            pass
     elif _MARK_VERIFIED_FAIL in text and st.get("verified_ok") is None:
         st["verified_ok"] = False
         st["verified_failed"] = True
         _log(st, "error", "[阶段5-验证] ✗ 未通过（AI 声明）", on_log)
+        try:
+            from app.services.immunity import ledger_add, KIND_VERIFY
+            ledger_add(st.get("task_id"), KIND_VERIFY, "验证未通过",
+                       text.split(_MARK_VERIFIED_FAIL, 1)[1].strip().splitlines()[0][:200] if _MARK_VERIFIED_FAIL in text else "")
+        except Exception:
+            pass
 
 
 def _finalize_stage5_substages(st: dict, final: str, on_log=None) -> None:
@@ -1653,6 +1689,13 @@ def stage6_cleanup(state: TaskState, on_log: Optional[LogCallback]) -> TaskState
                 _mf_f = [x for x in _mf if _is_deliverable_artifact(x.get("name") or "")]
                 state["artifacts"] = _mf_f
                 _log(state, "info", f"[阶段6] 产物清单(宿主机对账): {len(_mf_f)} 项（目录折叠，已排验证临时物）", on_log)
+                try:  # L2 台账：产物精确清单（文件名原文，失忆后的交付判据）
+                    from app.services.immunity import ledger_add, KIND_ARTIFACT
+                    ledger_add(state.get("task_id"), KIND_ARTIFACT,
+                               f"产物对账 {len(_mf_f)} 项",
+                               " ".join((x.get("name") or "") for x in _mf_f[:12]))
+                except Exception:
+                    pass
             # BUILD_NOTES 落定固定路径（从归档树拷）
             _rescue_build_notes(state, None, on_log)
         except Exception as e:
@@ -1728,6 +1771,15 @@ def _record_skill_match(state: "TaskState", name: str, on_log=None) -> None:
         return
     matched.append(name)
     _log(state, "info", f"[阶段5] ✅ 命中 Skill: {name}", on_log)
+    try:
+        from app.services.immunity import ledger_add, KIND_SKILL
+        ledger_add(state.get("task_id"), KIND_SKILL, f"命中攻略 {name}",
+                   f"/skills/(generic|specific)/{name}/SKILL.md")
+        _imm = state.get("_immunity")
+        if _imm is not None:
+            _imm.pins = [f"- {n}：/skills/*/{n}/SKILL.md" for n in matched]
+    except Exception:
+        pass  # 免疫通道旁路，绝不影响命中主逻辑
     try:
         from app.services.ws_broadcaster import BROADCASTER
         tid = state.get("task_id")
@@ -1969,6 +2021,12 @@ def run_task(task_id: str, on_log: Optional[LogCallback] = None) -> dict:
         finally:
             _durs[name] = time.time() - s0
             _log(state, "debug", f"[{name}] 完成 (耗时 {time.time()-s0:.1f}s)", on_log)
+            try:  # L2 台账：stage 里程碑代笔（旁路，不伤主流程）
+                from app.services.immunity import ledger_add, KIND_STAGE
+                ledger_add(task_id, KIND_STAGE, f"{name} 完成",
+                           f"{time.time()-s0:.0f}s")
+            except Exception:
+                pass
     def _summary():
         parts = " ".join(f"{k}={v:.1f}s" for k, v in _durs.items())
         _log(state, "info", "════════ 任务总结 ════════", on_log)
@@ -2050,6 +2108,12 @@ def run_task(task_id: str, on_log: Optional[LogCallback] = None) -> dict:
                 _log(state, "info", f"[阶段5] 复用命中记账：{len(_hitset)} 项货架件被使用", on_log)
             if _prom:
                 _log(state, "info", f"[阶段5] ✅ 已自动上货架 {len(_prom)} 件（人侧立即可见可下载；AI 复用库由管理员选入）: {_prom}", on_log)
+                try:
+                    from app.services.immunity import ledger_add, KIND_PROMOTE
+                    ledger_add(state.get("task_id"), KIND_PROMOTE,
+                               f"自动上货架 {len(_prom)} 件", " ".join(_prom[:12]))
+                except Exception:
+                    pass
             if _rej:
                 _log(state, "info", f"[阶段5] 晋升拒收: {_rej}", on_log)
         except Exception as _ce:
