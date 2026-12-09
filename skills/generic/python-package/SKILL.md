@@ -225,26 +225,39 @@ which python3
 python3 -c "import struct; print(struct.calcsize('P') * 8)"  # 应为 64
 ```
 
-## 自构建 CPython 交付定式（12-07 hermes 9A998A 三进宫教训，35min 学费）
+## 自构建 CPython 交付定式（12-07 9A998A 三进宫教训，35min 学费）
 需要给 bundle 带一个自带 CPython（目标 python lpypi 无轮子/版本
-超系统）时，一次做对三件事：
+超系统）时，一次做对三件事。以下 `<RT>` 代指你的 runtime 前缀
+（如 `/opt/<软件>/runtime`）：
 1. **rpath 分两步**：configure 用绝对路径
-   `LDFLAGS=-Wl,-rpath,/opt/hermes/runtime/lib` 编译（$ORIGIN
-   直接写进 build 期会让解释器在原地都跑不起来，实测多烧一整轮
-   make -j32）；**装完后**用 patchelf 批量
-   `--set-rpath '$ORIGIN/../lib'` 改 bin/ 与 lib/ 全 ELF 做重定位。
-2. **瘦身必做**：make install 后删 runtime/lib/python3.14/ 下
+   `LDFLAGS=-Wl,-rpath,<RT>/lib` 编译（$ORIGIN 直接写进 build
+   期会让解释器在原地都跑不起来，实测多烧一整轮 make -j32）；
+   **装完后**用 patchelf 批量 `--set-rpath '$ORIGIN/../lib'`
+   改 bin/ 与 lib/ 全 ELF 做重定位。
+2. **瘦身必做**：make install 后删 <RT>/lib/pythonX.Y/ 下
    `test/`（162MB）、`config-*/`（266MB 静态库）、idlelib、
-   __pycache__——565MB → 88MB，hermes/bin 启动器一切照常。
-3. **重定位验收=拆腿测试**：`mv /opt/hermes/runtime
-   runtime.off`（或整个 tree 拷去 /tmp 改名）再跑 bin 入口与
-   venv python——过不了说明还有绝对路径依赖，别交付。
+   __pycache__——565MB → 88MB，上层启动器一切照常。
+3. **重定位验收=拆腿测试**：把 <RT> 改名（或整个 tree 拷去
+   /tmp 改名）再跑 bin 入口与 venv python——过不了说明还有
+   绝对路径依赖，别交付。
 配套：lpypi 对超出其 wheel 世代（如 cp314）的生态=零轮子，
 Rust 系依赖（pydantic-core/jiter/cryptography/watchfiles）全走
 sdist+maturin 现编——**货架 rust-1.99 必须 PATH 前置**（rustup
 自动新版给 loongarch 传 -Wl,--no-rosegment，binutils 2.41 不认，
 跨栈第三次复现）；headers 类小包 pip 反复超时用 `curl -C -`
 断点续传再本地喂。
+
+## 上游形态判定：构建 guard = 意图声明（12-08 EF0995/378BA2 正反案）
+setup.py/pyproject 若主动拦截某种产物形态（如 bdist_wheel 直接
+raise "not supported"），这是上游对交付形态的**声明**，不是障碍：
+· 正解=找官方装配路径跟随（Dockerfile/nix/install.sh 里就有
+  他们自己的组装顺序与版本口径），产出其认可的系统包/自包含树；
+· 错误解=找到某个环境变量能绕过 guard 就交 wheel——绕过 guard
+  产出的件常有隐性残缺（如依赖标记按 python_version 掏空
+  METADATA，装机即 ModuleNotFoundError），当场冒烟过了≠能交付；
+· 判据一句话：**guard 问"上游要怎么发这个软件"，绕法答不了它**。
+动手前 grep 一遍 build 脚本里的 guard/raise 点，把"上游形态
+判定"写进 BUILD_NOTES 开头，交付形态跟它走。
 
 ## 验证方法
 

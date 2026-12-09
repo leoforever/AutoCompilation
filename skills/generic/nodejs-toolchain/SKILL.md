@@ -18,9 +18,9 @@ allowed-tools: [execute, read_file]
 ## 版本选择
 - 按项目 engines 字段选：unofficial-builds 的 loong64 线实测覆盖 v18~v26.14
   共 115 版（12-07 index.json 实录），最新 LTS 24.x（v24.23.0）artifacts+headers 全。
-- "推荐 v20/v22" 旧口径已废——dsh（engines ^24.22.3）实测 v24.23.0 直接可用。
-- TypeScript type-stripping 依赖的项目（tsx/tsdown 系）：至少 ≥24
-  （process.features.typescript === true，dsh 构建脚本硬性要求）。
+- "推荐 v20/v22" 旧口径已废——engines 钉 ^24 的项目（如 dsh）实测 v24.23.0 直接可用。
+- 项目构建脚本若检查 process.features.typescript（tsx/tsdown 系常见），
+  意味着必须 node ≥ 24（该特性 24 起默认开）——先 grep 这一句再定版本。
 
 ## npm 源（12-07 dsh 实测修正：双源分工，旧"容器默认专源"论断作废）
 容器实际默认 registry = https://registry.npmjs.org ——loongnix/debian 系镜像
