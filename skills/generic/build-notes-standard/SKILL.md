@@ -49,6 +49,7 @@ description: |
 
 ## 已知限制
 <!-- 关闭的特性、未做的优化、依赖的外部条件、仅适配特定版本等 -->
+```
 
 ## 交付纪律（12-01 两单 CPython 案升标准）
 - **构建配方随产物交付**：凡走 spec/dpkg-buildpackage 出的包，
@@ -61,7 +62,15 @@ description: |
 - 工具链件 meta.json 必填 glibc_required（全 ELF objdump -p 的
   GLIBC_x.y 最大值）、NEEDED 库清单、abi tag——货架配给与用户
   "能不能拿去别的系统用"的身份证（F9F337 的 15 行探测现成）。
-```
+- **外依清单来自全量扫描，不是抽样**（12-09 BE4E0A 独立安装
+  验证实锤：agent 自检 ldd 只抽了解释器/node/heif 三个代表件，
+  实际 venv 的 PIL 家族还缺 10 库；其 RUN.md 表亏得写全了，
+  但"验证段抽样、文档靠手抄"的次序经不起独立复测）：交付前
+  对产物树所有 ELF 跑
+  `find <树> \( -name "*.so*" -o -type f -executable \) -exec
+   sh -c 'ldd "$1" 2>/dev/null | grep "not found"' _ {} \; | sort -u`
+  一次，输出直接誊进 RUN.md 运行库表（表=扫描结果，不是回忆）；
+  与上条 meta 的 GLIBC 扫描共用同一次遍历。
 
 ## 篇幅要求
 

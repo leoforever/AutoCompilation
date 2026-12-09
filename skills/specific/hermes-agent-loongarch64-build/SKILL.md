@@ -58,7 +58,10 @@ description: |
 
 ## 验证三件套（最低口径）
 
-1. 干净 venv 装产物 → import hermes_cli, agent, tools 全通过
+1. 干净 venv 装产物 → import hermes_cli, agent, tools 全通过；
+   ldd 无 not found 须按**全树 ELF 扫描**口径（见
+   generic/build-notes-standard《交付纪律》外依全量扫描条——
+   抽样扫三个代表件曾在 BE4E0A 漏掉 PIL 家族 6 库）
 2. `hermes --version`（期望 vSEED+dist.gcommit 形态）+ `--help` +
    `status` 三个真调用
 3. 拆腿测试（bundle 形态必做）：改名 runtime 前缀再跑 bin/hermes

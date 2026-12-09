@@ -51,6 +51,20 @@ allowed-tools: [execute, read_file]
 - man/info 页在 `%files` 必须带通配（`mysql.1*`）：brp-compress 在 %install 后
   把它们就地压成 `.gz` 改名，硬写原名必报 `File not found`。
 
+## 真依赖手工声明（AutoReq:no 的另一半，12-09 BE4E0A 实测）
+`AutoReq: no` 挡假依赖（Termux/s6 毒）的同时把**真依赖也静音**
+——实测该 rpm 的 Requires 只剩 /bin/sh，dnf install 不会替用户
+补任何内嵌库，首跑 ImportError。所以定式必须两步都做：
+1. 关自动扫描（AutoReq:no，防假毒）✓ 大家都做了
+2. **手工列真 Requires**（多数人漏了）：交付前跑一次全树
+   `ldd | grep "not found"` 盘点（口径见 build-notes-standard
+   《交付纪律》外依全量扫描条），把由系统提供的缺失库写进
+   spec：`Requires: libtiff.so.6()(64bit), libjpeg.so.62()(64bit), …`
+   映射查询用 `rpm -qf /usr/lib64/<库>` 现查（龙芯实测：
+   libsharpyuv/demux/mux 随 libwebp，openjp2→openjpeg2）。
+包内自带的第三方库（bundled libheif 类）不算依赖不声明；
+RUN.md 仍保留同款 dnf 命令表（tar.gz 形态用户与 rpm 报错兜底两用）。
+
 ## 服务包目录属主（daemon + systemd 预初始化必读，MySQL 9.7.4 案 2026-11-23 容器实锤）
 凡打包对象是**降权运行的守护进程**（User=mysql 这类）且带首次启动自初始化
 （ExecStartPre=+pre_script → `mysqld --initialize` 这种），必查两件事：
