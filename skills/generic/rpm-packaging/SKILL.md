@@ -118,6 +118,18 @@ rpm -q --whatprovides 'libc.so.6(GLIBC_2.36)(64bit)'
 `ln -sfn <已建树> release`，正常 -bb——%install/%files/打包全部真实执行，只省编译。
 正式交付仍用原 spec 完整跑一遍（smoke 通过≠交付路径验证过）。
 
+## rpmbuild 禁并发（12-09 hermes 19B611 案：墙钟前最后 8 分钟白烧）
+同容器**同时跑两个 rpmbuild（哪怕 spec 不同）会互踩默认
+buildroot**（~/rpmbuild/BUILD、SOURCES 共享）：症状是离奇的
+%install 半途失败/文件消失/build 目录内容互串，报错指向的
+spec 往往无辜。处置：同一时刻只许一个 rpmbuild——后台化模板
+里串行进队（前一个 rc 文件出现才发下一个），确需并行用
+`--define '_topdir /work/build/rpm-<tag>'` 给每个实例独立
+树（%install 大树项目注意 _topdir 隔离还省重复解包）。
+教训形态：该单 17:21 双发互踩双双失败，清账重跑单发时
+距墙钟只剩不到一轮 rpmbuild 的时间——19B611 就此死在
+verify 已见 PASS 的门口。
+
 ## 发行版包名差异速查
 - openEuler 24.03 系：`audit-libs-devel` 不存在，包名 **`audit-devel`**
   （Loongnix Server 23.x 用 audit-libs-devel）；dnf 报 No match 先互为镜像找一遍。
