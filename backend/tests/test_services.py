@@ -346,3 +346,125 @@ def test_submit_returns_task_id():
         src = f.read()
     assert '"task_id": task.task_id' in src
     assert '"status": str(task.status)' in src
+
+
+# ===================== compile_engine 纯函数（state-dict 进出，无 docker/LLM）=====================
+# 说明：下列函数全在 stage5/stage6 主链里被调，但本身只吃 dict 出判定，
+# 是 2319 行引擎中"能离线钉死"的那部分（12-10 补齐）。immune/notify 通道在
+# state 无 task 引用时自然旁路（ledger_add 空 task_id 即 return）。
+
+def test_truncate_head_tail():
+    from app.services.compile_engine import _truncate
+    assert _truncate("") == ""
+    assert _truncate("  hi  ") == "hi"                 # strip + 换行转 ⏎
+    assert _truncate("a\nb") == "a ⏎ b"
+    # 超长：head 40% + tail 60%（报错/退出码在尾部，多留尾）
+    long = "x" * 1000
+    out = _truncate(long, 100)
+    h = int((100 - 12) * 0.4)
+    assert out.startswith("x" * h) and "…省略" in out
+    assert out.endswith("x" * (100 - 12 - h))          # 尾部完整保留
+
+
+def test_tool_arg_priority_and_default():
+    from app.services.compile_engine import _tool_arg
+    # 按 keys 顺序取第一个"真值"（兼容 path/file_path/command/cmd 参数名差异）
+    assert _tool_arg({"command": "/b", "path": "/a"}, "path", "command") == "/a"
+    assert _tool_arg({"path": "", "command": "/b"}, "path", "command") == "/b"  # 空值跳过
+    assert _tool_arg({}, "path", default="d") == "d"
+    assert _tool_arg({}, "path") == ""
+
+
+def test_classify_tool():
+    from app.services.compile_engine import _classify_tool
+    assert _classify_tool("execute") == "执行命令"
+    assert _classify_tool("mystery") == "mystery"       # 未知原样返回
+
+
+def test_stall_watch_tick():
+    """W2 chunk 停滞早警纯判定：三条件同满足才报警，chunk 动了只刷新 prev。"""
+    from app.services.compile_engine import stall_watch_tick
+    # chunk 未动 & 静默超 stall_warn & 距上次报警超 warn_every → 报警并更新 last_warn
+    assert stall_watch_tick(5, 0, 5, 0, 2500, stall_warn=600, warn_every=1800) \
+        == (True, 5, 2500)
+    # chunk 前进了 → 不报，prev 更新为最新值
+    assert stall_watch_tick(6, 0, 5, 0, 2500, stall_warn=600, warn_every=1800) \
+        == (False, 6, 0)
+    # chunk_live=None（还没跑过）→ 原样返回不报
+    assert stall_watch_tick(None, 0, 0, 0, 2500) == (False, 0, 0)
+
+
+def test_scan_stage5_marks_sets_flags():
+    """分段声明判定：三标记各自置位；重复扫不覆盖已定 verified 结论。
+    state 不带 task_id——ledger_add 空号即旁路，测试不写真库台账。"""
+    from app.services.compile_engine import _scan_stage5_marks
+    st = {}
+    _scan_stage5_marks("blah\n[产物就绪] a.whl b.whl", st)
+    assert st.get("compiled_ok") is True
+    _scan_stage5_marks("[验证通过] 三件套全绿", st)
+    assert st.get("verified_ok") is True and st.get("verified_failed") is False
+    # 已定通过后，"验证失败"不再翻转（verified_ok is None 才接受新结论）
+    _scan_stage5_marks("[验证失败] 崩了", st)
+    assert st.get("verified_ok") is True
+
+    # 独立 state：先声明失败也 OK（verified_ok 尚未置位）
+    st2 = {}
+    _scan_stage5_marks("[验证失败] import 挂了", st2)
+    assert st2.get("verified_ok") is False and st2.get("verified_failed") is True
+
+
+def test_finalize_stage5_substages_inferred():
+    """无显式声明时的保守定稿：含"编译成功"+success → inferred=True；否则未通过。"""
+    from app.services.compile_engine import _finalize_stage5_substages
+    # 未声明 verified，但最终文本含"编译成功"且 status=success → 推断通过并标 inferred
+    st = {"status": "success", "task_id": "T-PYTEST-FIN"}
+    _finalize_stage5_substages(st, "编译成功，产物就绪", None)
+    assert st["verified_ok"] is True and st.get("verified_ok_inferred") is True
+    # compiled_ok 未声明 → 保持 None，交终态产物核对
+    assert st.get("compiled_ok") is None
+
+    # 未声明且文本无成功字样 → 保守判未通过（没明说=没过）
+    st2 = {"status": "failed", "task_id": "T-PYTEST-FIN2"}
+    _finalize_stage5_substages(st2, "编译失败", None)
+    assert st2["verified_ok"] is False and st2.get("verified_failed") is True
+
+
+def test_promote_fix_prompt_truncates():
+    """预检回灌文案：理由 >15 条时截断并计数，方法节常驻。"""
+    from app.services.compile_engine import _promote_fix_prompt
+    p = _promote_fix_prompt(["f.whl: toolchain 缺 python 之一"])
+    assert "缺 python" in p and "python" in p and "meta.json" in p
+    many = _promote_fix_prompt([f"x{i}: 缺 meta.json" for i in range(20)])
+    assert "另有 5 条同类" in many          # 20-15=5
+    assert "x0:" in many and "x19:" not in many
+
+
+def test_promote_precheck_empty_dir(tmp_path):
+    """预检旁路：无 cache_out 目录 → 空表，绝不抛（永不伤编译判态）。"""
+    from app.services.compile_engine import _promote_precheck
+    assert _promote_precheck({"work_dir": str(tmp_path / "nope"), "system_id": 1}) == []
+
+
+def test_promote_precheck_reports_rejects(tmp_path):
+    """预检真扫：cache_out 放缺 meta 的件 → 宿主机侧（bind mount 同源路径）能点名。"""
+    import json as _json
+    from app.services.compile_engine import _promote_precheck
+    cout = tmp_path / "container_work" / "cache_out"
+    cout.mkdir(parents=True)
+    (cout / "orphan-1.0.so").write_bytes(b"fake")   # 无 meta → 必被点名
+    (cout / "good-1.0.tgz").write_bytes(b"fake")
+    (cout / "good-1.0.tgz.meta.json").write_text(_json.dumps(
+        {"name": "good", "version": "1.0", "kind": "tgz", "toolchain": {"gcc": "12"}}))
+    rej = _promote_precheck({"work_dir": str(tmp_path), "system_id": 1})
+    assert any("orphan-1.0.so" in r and "缺 meta" in r for r in rej)
+    assert not any("good-1.0.tgz:" in r for r in rej)   # 合格件不进拒收清单
+
+
+def test_record_skill_match_dedup():
+    """Skill 命中登记：有序去重，重复命中不追加（state 无 task_id：台账/WS 通道旁路）。"""
+    from app.services.compile_engine import _record_skill_match
+    st = {}
+    _record_skill_match(st, "python-package")
+    _record_skill_match(st, "rpm-packaging")
+    _record_skill_match(st, "python-package")          # 重复
+    assert st["_matched_skills"] == ["python-package", "rpm-packaging"]
