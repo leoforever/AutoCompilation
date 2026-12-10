@@ -126,8 +126,28 @@ def read_meta(path: Path) -> dict | None:
         return None
 
 
-def check_meta(meta: dict | None, kind: str) -> tuple[bool, str, dict]:
-    """返回 (是否合格, 原因, 规范化后的 toolchain)。不合格拒晋升。"""
+def wheel_python_tag(filename: str) -> str:
+    """从 wheel 文件名 tag 段提取 Python 版本（{name}-{ver}-{python}-{abi}-{plat}.whl）。
+    cp314 / cp36-abi3 → "3.14" / "3.6"；py3-none-any（纯 py 轮）→ "any"；解不出返回空。"""
+    stem = re.sub(r"\.whl$", "", filename, flags=re.I)
+    parts = stem.split("-")
+    if len(parts) < 5:
+        return ""
+    for tag in parts[2].split("."):
+        m = re.match(r"(?:cp|py)(\d)(\d+)$", tag)
+        if m:
+            return f"{m.group(1)}.{m.group(2)}"
+        if tag in ("py2", "py3"):
+            return "any"
+    return ""
+
+
+def check_meta(meta: dict | None, kind: str, filename: str = "") -> tuple[bool, str, dict]:
+    """返回 (是否合格, 原因, 规范化后的 toolchain)。不合格拒晋升。
+
+    filename 用于兜底补记（12-10 hermes 案：AI 照抄晋升示例给 34 个 whl 填了
+    gcc/glibc，缺 whl 硬性键 python 被整批拒——wheel 文件名 tag 本就带权威
+    cp 版本，缺键时平台代笔补记并留痕，而不是让已编好的货白丢）。"""
     if not isinstance(meta, dict):
         return False, "缺 meta.json", {}
     tc = meta.get("toolchain")
@@ -136,6 +156,12 @@ def check_meta(meta: dict | None, kind: str) -> tuple[bool, str, dict]:
     need = _TC_BY_KIND.get(kind, [])
     if need and need != ["version_any"]:
         if not any(str(tc.get(k, "")).strip() for k in need):
+            if kind == "whl":
+                py = wheel_python_tag(filename)
+                if py:
+                    tc = {**tc, "python": py,
+                          "_auto": f"python={py} 由平台从 wheel 文件名 tag 补记"}
+                    return True, "", tc
             return False, f"toolchain 缺 {'/'.join(need)} 之一", tc
     return True, "", tc
 
@@ -285,6 +311,11 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
     for f in sorted(cache_out.rglob("*")):
         if not f.is_file() or f.name.endswith(".meta.json"):
             continue
+        if f.name == "meta.json":
+            # 目录级统管卡（E226A6 合同件）自身不是货：不入库、不进拒收账
+            # （"meta.json" 不满足 endswith(".meta.json")，此前会以 kind=other
+            # 混进拒收清单，污染管理员通知计数——12-10 测试套件实证）
+            continue
         rel = str(f.relative_to(cache_out))          # 相对路径：平铺件=原名，子目录件=dir/name
         kind = kind_of(f.name, str(f))
         size = f.stat().st_size
@@ -295,7 +326,7 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
             rejects.append(f"{rel}: 单件 {size // (1024 * 1024)}MB 超上限")
             continue
         meta = _meta_merge(f, rel, cache_out)
-        ok, why, tc = check_meta(meta, kind)
+        ok, why, tc = check_meta(meta, kind, f.name)
         if not ok:
             rejects.append(f"{rel}: {why}")
             continue
@@ -313,12 +344,15 @@ def collect_promotables(cache_out: Path, system_id: int) -> tuple[list[dict], li
                     "version": meta.get("version", "") if isinstance(meta, dict) else "",
                     "runtime_libs": (meta.get("runtime_libs") if isinstance(meta, dict) else None) or [],
                     "system_id": system_id, "renamed": renamed, "sha256": it_sha})
+        if isinstance(meta, dict) and tc.get("_auto"):
+            # 平台补记留痕进侧车（否则账本 build_env 有 python 而磁盘档案没有，两本账错位）
+            meta = {**meta, "toolchain": tc}
         # 继承来的上下文落盘为侧车（否则合并结果只活在内存，货架/详情无档案）：
-        # 仅当件旁无自有侧车时写；内容=合并后全量（去 files 映射表）
-        if isinstance(meta, dict) and not (f.with_name(f.name + ".meta.json")).is_file():
+        # 件旁无自有侧车时写；有侧车但被平台补记过也重写（同步代笔键）
+        _own = f.with_name(f.name + ".meta.json")
+        if isinstance(meta, dict) and (not _own.is_file() or tc.get("_auto")):
             try:
-                (f.with_name(f.name + ".meta.json")).write_text(
-                    json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+                _own.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
             except OSError:
                 pass
     return out, rejects

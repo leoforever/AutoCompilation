@@ -101,6 +101,8 @@ stage5:                       # agent 编译阶段闸门
   wrapup_enforce: false          # false=观测模式（只记不拦）；true=超预算拒答 execute
   post_green_max_seconds: 900    # 全绿后收尾预算（秒）
   post_green_max_execs: 15       # 全绿后 execute 预算（801346 校准：合法 NOTES 期 14 次）
+  promote_precheck_rounds: 1     # 晋升预检回灌修正轮数（0=关闭；12-10 hermes 案：
+                                 # 拒收到 stage6 才揭晓、容器已删，货无法补救）
 
 docker_exec:
   timeout: 3600               # 单条容器内命令硬超时（秒），到点 SIGTERM→60s 后 SIGKILL

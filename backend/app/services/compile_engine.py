@@ -931,6 +931,12 @@ meta 内容照抄这个完整例子改值
 kind 取 whl/tgz/rpm/binary/node_binding/so/a 之一；toolchain 至少填一项且必须是
 **本机实测值**（node -v / python3 -V / gcc --version / ldd --version 一行抄）——
 这是后续任务判断 ABI/兼容性的唯一依据，编造或留空等于白交。
+**除"至少一项"外，按 kind 还有硬性必含键（缺了整件拒收，上面 tgz 例子不适用它们）**：
+- kind=whl → toolchain 必须含 "python"（构建所用解释器版本，如 "3.14"——纯 py 轮填 "any"）；
+- kind=node_binding → 必须含 "node"；kind=so/a → 必须含 "gcc" 或 "glibc"；
+- kind=rpm/deb → 必须含 "glibc"。
+whl 示例：{{"name": "foo", "version": "1.0", "kind": "whl",
+ "toolchain": {{"python": "3.14", "gcc": "12.3.0", "glibc": "2.38"}}}}
 产物链接了主版本敏感底库（numpy/protobuf/openssl 等）的，toolchain 里**必须加记构建
 时所用底库版本**（如 "numpy": "1.26.5"）——漏记，下游就会撞 torch(编于 numpy1.x)×
 numpy2.x 桥接瘫痪这类坑（2500D1 实证）。
@@ -1241,6 +1247,37 @@ opencode 3 轮 build 挤牙膏——全是"已知缺口排队踩"）】
             _log(state, "error", state["last_error"], on_log)
             break
 
+        # 晋升预检回灌（12-10 hermes 案）：AI 已声明编译成功、容器还活着，
+        # 宿主机侧跑一次与 stage6 同源的 collect_promotables——有拒收就回灌修正指令
+        # （只修 meta/挪文件，不重编），给 AI 存活期最后的机会；末次只核对不再催
+        try:
+            _pc_rounds = int(get_cfg("stage5.promote_precheck_rounds", 1))
+        except (TypeError, ValueError):
+            _pc_rounds = 1
+        if _pc_rounds >= 1 and state["status"] == TaskStatus.SUCCESS.value:
+            for _pc in range(_pc_rounds + 1):
+                _rej = _promote_precheck(state)
+                if not _rej:
+                    if _pc:
+                        _log(state, "info", "[阶段5] 晋升预检：修正后全部合格", on_log)
+                    break
+                if _pc >= _pc_rounds:
+                    _log(state, "warn", f"[阶段5] 晋升预检仍有 {len(_rej)} 件不合格"
+                                        f"（修正轮次已用尽，按现状交 stage6 门禁）", on_log)
+                    break
+                if time.time() - start_ts > _max_seconds * 0.97:
+                    _log(state, "warn", "[阶段5] 晋升预检修正跳过：任务时长预算已尽", on_log)
+                    break
+                _log(state, "warn", f"[阶段5] 晋升预检 {len(_rej)} 件不合格，"
+                                    f"回灌修正（第 {_pc + 1}/{_pc_rounds} 轮）", on_log)
+                _hist = list(result["messages"]) if result and result.get("messages") else []
+                _hist.append({"role": "user", "content": _promote_fix_prompt(_rej)})
+                _stream_once({"messages": _hist})
+                if _early_exit:
+                    return state
+                # final 不随修正轮更新——终态声明已在上一个循环判定；
+                # 覆盖会让 _finalize 的"编译成功"推断误读修正回复
+
         # 子阶段兜底定稿（2026-11-02）：声明缺失时按最终输出保守推断
         # 先扫 final——最终 assistant 消息走 result["messages"][-1]，不经过 chunk 循环的
         # messages[prev_msg_count:]，AI 常把 [验证通过] 写在最终总结里（真机实测 node-pty：
@@ -1315,6 +1352,39 @@ def _scan_stage5_marks(text: str, st: dict, on_log=None) -> None:
                        text.split(_MARK_VERIFIED_FAIL, 1)[1].strip().splitlines()[0][:200] if _MARK_VERIFIED_FAIL in text else "")
         except Exception:
             pass
+
+
+def _promote_precheck(state: dict) -> list:
+    """收尾前晋升预检：宿主机侧扫 cache_out（bind mount rw，容器写的文件实时可见），
+    返回拒收清单。collect_promotables 纯判定不搬移，可放心调；任何异常按无拒收
+    处理返回空表——预检是旁路，永不伤编译判态（复用落账同款红线）。
+    （12-10 hermes 案：34 whl 缺 python 键 + cpython runtime meta 落错目录，
+    stage6 才揭晓、容器随即销毁，货全丢——预检把修正机会还给存活期。）"""
+    try:
+        from app.services.artifact_lib import collect_promotables
+        cout = Path(state.get("work_dir", "")) / "container_work" / "cache_out"
+        if not cout.is_dir():
+            return []
+        _, rejects = collect_promotables(cout, int(state["system_id"]))
+        return rejects
+    except Exception:
+        return []
+
+
+def _promote_fix_prompt(rejects: list) -> str:
+    """预检拒收清单 → 回灌 AI 的修正指令（理由前 15 条，其余计数带过）。"""
+    shown = "；".join(f"{r}" for r in rejects[:15])
+    more = f"（另有 {len(rejects) - 15} 条同类，一并处理）" if len(rejects) > 15 else ""
+    return (
+        f"【平台晋升预检】你放入 /work/cache_out 的产物有 {len(rejects)} 件不符门禁口径，"
+        f"收尾时会被拒收；容器收尾即销毁，请现在修正：\n{shown}{more}\n"
+        "修正方法（按拒因对号）：\n"
+        '1) "toolchain 缺 python/…"→ 在该文件的 <文件名>.meta.json 的 toolchain 里补上'
+        '缺的键（whl 必须含 python=实际构建解释器版本，如 "3.14"；纯 py 轮填 "any"）；\n'
+        '2) "缺 meta.json"→ meta 侧车必须与产物文件同目录同名+.meta.json；'
+        "写错目录就挪过去（相对路径写文件时注意当前工作目录！）；\n"
+        '3) "kind 不在白名单/超上限"类若你认为不该上货架，从 cache_out 移除即可；\n'
+        "不需要重编或重验——只修 meta/挪文件，完成后回一行『已修正』确认。")
 
 
 def _finalize_stage5_substages(st: dict, final: str, on_log=None) -> None:
