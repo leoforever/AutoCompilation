@@ -125,13 +125,15 @@ pnpm 的 node_modules 是 `.pnpm/<pkg>@<ver>/node_modules/...` 严格 symlink �
 3. loader 类补丁（sharp `dist/sharp.{cjs,mjs}` switch 补
    `case "linux-loong64"` 之类）要进套件而不是记忆；@img 两件必须作
    兄弟目录铺（sharp 的 RPATH 按 `../../sharp-libvips-.../lib` 相对找）。
-4. 套件内部解包一律 python3 tarfile（见 container-fperm-epm：tar -x 批量
-   chmod 撞 fchmodat2 seccomp；且 npm tgz 的 package/ 前缀用 tar
-   --strip-components 易铺错层）。
+4. 套件内部解包用 python3 tarfile：npm tgz 的 package/ 前缀用 tar
+   --strip-components 易铺错层（主因，任何引擎都在）；fchmodat2
+   seccomp 坑仅老引擎存在（≥29 已放行，见 container-fperm-epm 分界注）。
 
-## 老 docker(18.09) 容器解 Node 发行包
+## 老 docker(18.09) 容器解 Node 发行包（引擎 ≥29 无此坑，先鉴别）
 `tar -xJf node-*.tar.xz` root 身份也报千条 `Cannot change mode`
 （fchmodat2 指纹）→ `fakeroot tar -xJf ...` 一次过（6D5C0F 实测）。
+12-12 实测 docker 29 上直接 tar -xJf 即 PASS——鉴别三步见
+container-fperm-epm；命中才 fakeroot，未命中别绕。
 
 ## lefthook 类"仅开发期"二进制的正解
 上游脚本普遍带 CI 跳过分支（dsh 的 install-lefthook.mjs:622

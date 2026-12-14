@@ -69,11 +69,11 @@ description: |
 
 ## 案号索引
 
-- 9A998A（209，success 234min）：A 路线全通，绕路=CPython rpath
+- 9A998A（success 234min）：A 路线全通，绕路=CPython rpath
   三进宫+3.11→3.13→3.14 三连跳（教训已上提 generic）
-- 378BA2（201，failed）：C 路线，rpm 九连烧穿墙钟——死因见
+- 378BA2（failed）：C 路线，rpm 九连烧穿墙钟——死因见
   generic/rpm-packaging 与 docs/pack-loop-governance-design.md，
   其 BUILD_NOTES"上游形态判定"节是本篇蓝本
-- EF0995（201，success 28min）：B 路线裸 wheel 轻交付**反例**，
+- EF0995（success 28min）：B 路线裸 wheel 轻交付**反例**，
   当场 verify 5/5 但交付物 0 依赖元数据——本篇"交付判定 B 必须
   带 requirements"即由此立法

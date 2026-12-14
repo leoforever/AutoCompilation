@@ -14,6 +14,11 @@ description: |
 
 # 容器文件权限假象（fchmodat2）与 epm-deb 双版本死穴
 
+> 引擎分界（12-12）：docker ≥29（seccomp 新档认 fchmodat2）上
+> **本坑不存在**——先跑下方三步鉴别（2 秒）再决定绕路，别按
+> 惯性上 fakeroot。老引擎（18.09 级 seccomp 旧档）才需要本节
+> 解法。判别以执行机现场 `docker version` 为准，勿凭记忆。
+
 ## 症状指纹（先对表再怀疑权限）
 
 loongnix 25.1-rc1 类新容器（glibc 2.41、tar 1.35、dpkg 1.22）跑在老 docker
