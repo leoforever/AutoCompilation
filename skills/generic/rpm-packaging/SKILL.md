@@ -180,3 +180,66 @@ openEuler 上无此坑，别白加。
   的成功构建日志里照样每次 rpm 子进程刷一遍（F9F337 成功轮实证）。
   `%global`/`--define` 都消不干净、也不拦构建，别为它调试、别动 /etc；
   %install 真死因去看它旁边的 BRP ERROR 行（shebang 双雷/桌面检查）。
+
+## 12-15 夜 MySQL 9.7.4 ABI1.0 复编实证补充（4 轮 rpmbuild 教训）
+
+### spec 注释里的 %section 名仍被识别为段头（rpm 4.14）
+症状：`error: line 33: second %install`——注释行写了"%install 段 cp"被当第二个段头
+处置：注释里避免写 %install/%build/%files 等段名，改用"install 段"等纯文字
+
+### BuildRequires 中文值被当包名
+症状：`Failed build dependencies: 无 is needed by ...`
+处置：无构建依赖时整行注释掉 `# BuildRequires`，别写"无"
+
+### %files 必核 staged 实际布局（别按 RPM 布局猜）
+症状：File not found: usr/lib64/mysqlrouter、usr/share/mysql*、unitdir/*.service
+根因：cmake INSTALL_LAYOUT 默认 TARGZ（lib/ 非 lib64/，plugin 在 lib/plugin/，
+private 在 lib/private/，无 systemd unit 生成）；spec 按 RPM 布局假设写全落空
+处置：**先 ls staged 实际目录再写 %files**；systemd unit staged 无则手写最小版
+通用：凡 cmake/make install DESTDIR 产物打包，%files 必核实际路径
+
+### build-id 与 devtoolset 包冲突
+症状：rpm -ivh 报 file /usr/lib/.build-id/... conflicts with devtoolset-10-libstdc++
+处置：rpm -ivh --replacefiles（或 spec %exclude .build-id 目录）
+
+### %changelog 星期要对
+2026-12-15 是周二（Tue）非周一（Mon），rpm 校验星期与日期匹配
+
+## 12-16 四经典项目实证增补（redis/nginx/leveldb/ripgrep，rpm 4.14 / lns8）
+
+### spec 宏展开不区分注释（nginx 案，比 %install 段头坑更隐蔽）
+注释里写 %configure 被真展开成整套 GNU 安装参数注入 shell → nginx 手写 configure
+对未知选项 exit 1。**spec 注释中绝对不要出现任何宏名**（%configure/%install/%build 同理）
+
+### %% 转义与占位符（nginx man 页静默错）
+源码占位符 %%PREFIX%% 在 spec 里要写 **%%%%PREFIX%%%%**（%% 是 RPM 转义%）；
+写 %%PREFIX%% 展开成单 %PREFIX% 与源码不匹配 → sed 静默不替换，打包"成功"但 man 残留。
+复核：rpm2cpio 解包 zcat grep %% 零残留
+
+### brp-compress 压 man 页
+%files 精确名 nginx.8 必 File not found（%install 却 rc=0）→ 通配 nginx.8*
+
+### %license/%doc 规矩（rpm 4.14，ripgrep 案）
+- %license 一行一文件（一行多文件报 More than one file on a line）
+- %doc 整目录与逐条 %license 重叠报 File listed twice → 逐文件列不整目录
+
+### debugsourcefiles.list 空（leveldb/ripgrep 两案同坑）
+已 strip 产物或相对路径构建 → find-debuginfo 收集不到源 → Empty %files file 报错。
+`%global debug_package %{nil}`（代价：无 debuginfo 子包，记已知限制）
+
+### 上游 install 目标缺陷两型（leveldb 案）
+- 从不 install 的工具（leveldbutil）→ spec 手工 install -m 0755
+- cmake 构建目录 RPATH 污染 → configure 加 -DCMAKE_SKIP_RPATH=ON，objdump 复核
+
+### 无 DESTDIR 的上游（redis 案）
+make install DESTDIR=... rc=0 但目录空（上游只认 PREFIX）→
+spec 用 make install PREFIX=%{buildroot}%{prefix}（无运行时路径依赖的工程安全）
+
+### Requires 包名跨发行版张冠李戴（redis 案）
+openssl1-libs 是 fedora/rhel9 命名；lns8 的 1.1.1g 由 openssl-libs 提供。
+**Requires 写前 rpm -qf 实际 .so 反查包名**，别凭 RHEL 习惯写
+
+### 验证夹具三坑（redis/nginx 案，非产品缺陷）
+- rpm -ivh --test 已装包报 already installed ≠ 依赖失败 → 改 rpm -qp --requires 反查
+- rpm -q --whatprovides 不解析带版本约束的依赖串 → 自写 name op ver 拆解+sort -V
+- objdump -f 架构名带尾逗号（Loongarch64,）→ awk -F'[:,]' 切分
