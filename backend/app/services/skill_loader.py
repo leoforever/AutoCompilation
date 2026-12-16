@@ -132,11 +132,19 @@ def skill_exclusion_paths(system_id, container_root: "str | None" = None) -> lis
     cr = container_root or SKILLS_DIR_CONTAINER
     pdb = SessionLocal()
     try:
-        for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None)).all():
+        # 12-15 修：禁用开关此前是摆设（两条裁决通道都只滤 deleted_at）——
+        # is_active=False 必须与 UI"已禁用"语义对齐：全系统不可见
+        for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None),
+                                          Skill.is_active.is_(True)).all():
             # 12-04 丙案：与视图构建同一裁决（_ids_allows），
             # 避免两处语义漂移（旧版把 'all' 混排名单误读为枚举）
             if not _ids_allows(str(sk.system_ids or ""), sid):
                 excl.append(f"{cr}/{sk.type}/{sk.name}")
+        # 12-15 修：禁用篇全系统剔除（上面的查询已滤掉禁用行，
+        # 单查一次补进剔除名单——否则禁用篇从裁决面消失=反而放行）
+        for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None),
+                                          Skill.is_active.is_(False)).all():
+            excl.append(f"{cr}/{sk.type}/{sk.name}")
     finally:
         pdb.close()
     return excl
@@ -178,7 +186,12 @@ def _visible_skill_dirs(system_id, pdb) -> "set[tuple[str, str]] | None":
     except (TypeError, ValueError):
         return None
     db_rows = {str(sk.name): str(sk.system_ids or "")
-               for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None)).all()}
+               for sk in pdb.query(Skill).filter(Skill.deleted_at.is_(None),
+                                                 Skill.is_active.is_(True)).all()}
+    # 12-15 修：禁用篇即使磁盘有目录也不进视图（无行=放行的旧语义
+    # 会把禁用篇误放——显式黑名单压过放行）
+    disabled = {str(sk.name) for sk in pdb.query(Skill).filter(
+        Skill.deleted_at.is_(None), Skill.is_active.is_(False)).all()}
     vis = set()
     for layer in ("generic", "specific"):
         d = SKILLS_DIR_HOST / layer
@@ -186,6 +199,8 @@ def _visible_skill_dirs(system_id, pdb) -> "set[tuple[str, str]] | None":
             continue
         for sd in d.iterdir():
             if not (sd.is_dir() and (sd / "SKILL.md").is_file()):
+                continue
+            if sd.name in disabled:
                 continue
             raw = db_rows.get(sd.name)
             if raw is None or _ids_allows(raw, sid):   # 无行=放行
