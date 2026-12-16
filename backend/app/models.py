@@ -169,6 +169,7 @@ class ArtifactIndex(Base):
     size_bytes = Column(BigInteger, default=0)
     glibc_requires = Column(String(20), default="")   # 运行需求下限（入库时 objdump 机提，不信自报；公共池配给判据）
     runtime_env = Column(Text, default="")            # meta.runtime_libs JSON（运行期共享库需求，RUN.md 同源；货架展示+复用预检）
+    visible_systems = Column(Text, default="")        # 12-16 适用系统覆盖层：JSON 数组（显式勾选=跨池可见）；空=原分池/配给行为
     hits = Column(Integer, default=0)
     views = Column(Integer, default=0)               # 查阅计数（cat/ls/tar -t；与 hits=消费分开，11-04 拍板）
     # 人气账（11-25 拍板）：人下载次数——与 hits/views"机器账"严格分列，互不掺水
@@ -559,6 +560,7 @@ def ensure_stage5_phase_columns():
     # 下载统计（11-25）：幂等两列，存量=0 次无需回填
     _safe_add_column("artifact_index", "dl_count", "INTEGER DEFAULT 0")
     _safe_add_column("artifact_index", "dl_last_at", "TIMESTAMP")
+    _safe_add_column("artifact_index", "visible_systems", "TEXT DEFAULT ''")
 
 
 def _relax_auditlog_user_notnull():

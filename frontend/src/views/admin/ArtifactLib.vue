@@ -16,6 +16,7 @@
           <el-divider direction="vertical" />
           <el-button size="small" type="primary" @click="batchAudienceTo('both')">批量入AI库 {{ sel.length }}</el-button>
           <el-button size="small" @click="batchAudienceTo('human')">批量移出AI库 {{ sel.length }}</el-button>
+          <el-button size="small" type="warning" plain @click="openBulkVisible">批量适用系统 {{ sel.length }}</el-button>
           <el-button v-if="canManage" size="small" type="danger" plain @click="openBatch('delete')">批量下架 {{ sel.length }}</el-button>
         </template>
         <span class="spacer" />
@@ -36,7 +37,7 @@
       <el-select v-model="kind" placeholder="类型" clearable style="width: 130px" @change="load">
         <el-option v-for="k in KINDS" :key="k" :label="k" :value="k" />
       </el-select>
-      <el-select v-model="systemId" placeholder="目标系统" clearable style="width: 200px" @change="load">
+      <el-select v-model="systemId" placeholder="适用系统" clearable style="width: 200px" @change="load">
         <el-option v-for="sy in systems" :key="sy.system_id" :label="sy.name" :value="sy.system_id" />
       </el-select>
       <!-- 11-25 v3：状态筛选与列表徽标一一对应（仅后台面） -->
@@ -64,10 +65,19 @@
       <el-table-column type="index" label="#" width="52" />
       <el-table-column prop="name" label="文件名" :min-width="isAdmin ? 75 : 160" sortable="custom" show-overflow-tooltip />
       <el-table-column prop="name_norm" label="软件名" :width="isAdmin ? 181 : undefined" :min-width="isAdmin ? undefined : 170" show-overflow-tooltip />
-      <el-table-column label="系统" :width="isAdmin ? 180 : undefined" :min-width="isAdmin ? undefined : 160" show-overflow-tooltip>
+      <el-table-column label="编译系统" :width="isAdmin ? 130 : undefined" :min-width="isAdmin ? undefined : 120" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag v-if="row.system_id === 0" size="small" type="warning">通用</el-tag>
           <span v-else>{{ sysName(row.system_id) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="适用系统" :width="isAdmin ? 180 : undefined" :min-width="isAdmin ? undefined : 160" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="!row.visible_systems" class="muted">{{ row.system_id === 0 ? '通用（全系统）' : sysName(row.system_id) }}</span>
+          <el-tooltip v-else placement="top">
+            <template #content>{{ applicableNames(row).join(' / ') }}</template>
+            <el-tag size="small" type="success">适用{{ applicableNames(row).length }}系统</el-tag>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column prop="kind" label="类型" width="70" />
@@ -114,7 +124,7 @@
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" :width="isAdmin ? 230 : 120" fixed="right" class-name="ops-col">
+      <el-table-column label="操作" :width="isAdmin ? 290 : 120" fixed="right" class-name="ops-col">
         <template #default="{ row }">
           <!-- 11-25：文字钮防折行（四枚色块钮 200px 放不下曾致行高不齐）；颜色分语义 -->
           <el-button size="small" text type="primary" @click="doDownload(row)">下载</el-button>
@@ -127,6 +137,9 @@
                      size="small" text :disabled="!canManage"
                      title="移出 AI 复用库：人仍可下载，AI 不再自动取用"
                      @click="setAudience(row, 'human')">出AI库</el-button>
+          <el-button v-if="isAdmin && row.cache_path" size="small" text
+                     :disabled="!canManage" title="编辑适用系统：显式勾选可见系统（可跨池借用），空=原分池行为"
+                     @click="openVisible(row)">适用系统</el-button>
           <el-button v-if="isAdmin && row.cache_path" size="small" text type="danger"
                      :disabled="!canManage" title="货架文件物理删除，不可恢复（账留墓碑）"
                      @click="openDelete(row)">下架</el-button>
@@ -291,6 +304,58 @@
         <el-button type="primary" :loading="uploading" @click="doUpload">上传上架</el-button>
       </template>
     </el-dialog>
+
+    <!-- 12-16 适用系统覆盖层编辑（照 SkillLib 勾选模式） -->
+    <el-dialog v-model="visibleDlg" :title="`适用系统 · ${visibleRow?.name || ''}`" width="560px">
+      <div style="margin-bottom:8px">
+        <span class="muted">快捷组：</span>
+        <el-button v-for="g in archGroups" :key="g.key" size="small" plain
+                   :type="groupState(visibleIds, g)==='full' ? 'primary' : (groupState(visibleIds, g)==='part' ? 'warning' : 'default')"
+                   @click="visibleIds = toggleGroup(visibleIds, g)">{{ g.label }}</el-button>
+      </div>
+      <el-checkbox-group v-model="visibleIds">
+        <el-checkbox v-for="sy in systems" :key="sy.system_id" :value="sy.system_id" :label="sy.system_id" style="display:block;margin:4px 0">
+          {{ sy.name }} <span class="muted">({{ sy.arch || 'loongarch64' }}{{ sy.pkg_format ? ' · '+sy.pkg_format : '' }})</span>
+        </el-checkbox>
+      </el-checkbox-group>
+      <div style="margin-top:8px">
+        <el-button size="small" text @click="visibleIds = []">清空=原分池行为</el-button>
+        <span v-if="!visibleIds.length" class="muted">空 = 按归属系统/公共池配给（原行为）</span>
+        <span v-else class="muted">已勾 {{ visibleIds.length }} 系统（显式覆盖，可跨池借用）</span>
+      </div>
+      <template #footer>
+        <el-button @click="visibleDlg = false">取消</el-button>
+        <el-button type="primary" :loading="visibleSaving" @click="saveVisible">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 12-16 批量适用系统（照 SkillLib bulkVisible） -->
+    <el-dialog v-model="bulkVisibleDlg" :title="`批量适用系统（${sel.length} 件）`" width="620px">
+      <div class="muted" style="margin-bottom:10px">
+        组键=架构×包格式；点组=整组并入/移出；保存时对每件各发一次更新（审计逐件可查）。
+        空=清除覆盖恢复原分池行为。
+      </div>
+      <div style="margin-bottom:8px">
+        <span class="muted">快捷组：</span>
+        <el-button v-for="g in archGroups" :key="g.key" size="small" plain
+                   :type="groupState(bulkIds, g)==='full' ? 'primary' : (groupState(bulkIds, g)==='part' ? 'warning' : 'default')"
+                   @click="bulkIds = toggleGroup(bulkIds, g)">{{ g.label }} ×{{ g.ids.length }}</el-button>
+        <el-button size="small" text @click="bulkIds = []">清空=原分池行为</el-button>
+      </div>
+      <el-checkbox-group v-model="bulkIds">
+        <el-checkbox v-for="sy in systems" :key="sy.system_id" :value="sy.system_id" :label="sy.system_id" style="display:block;margin:4px 0">
+          {{ sy.name }} <span class="muted">({{ sy.arch || 'loongarch64' }}{{ sy.pkg_format ? ' · '+sy.pkg_format : '' }})</span>
+        </el-checkbox>
+      </el-checkbox-group>
+      <div style="margin-top:8px">
+        <span v-if="!bulkIds.length" class="muted">空 = 这些件恢复原分池/配给行为</span>
+        <span v-else class="muted">已勾 {{ bulkIds.length }} 系统（显式覆盖，可跨池借用）</span>
+      </div>
+      <template #footer>
+        <el-button @click="bulkVisibleDlg = false">取消</el-button>
+        <el-button type="primary" :loading="bulkSaving" @click="applyBulkVisible">应用到 {{ sel.length }} 件</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -435,6 +500,84 @@ async function setAudience(row: any, aud: 'both' | 'human') {
     load()
   } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '操作失败') }
 }
+
+// ============ 12-16 适用系统覆盖层（照 SkillLib 勾选模式） ============
+const visibleDlg = ref(false)
+const visibleRow = ref<any>(null)
+const visibleIds = ref<number[]>([])
+const visibleSaving = ref(false)
+// 组键 = arch × 包格式（同 SkillLib）
+const archGroups = computed(() => {
+  const m = new Map<string, { key: string; label: string; ids: number[]; items: any[] }>()
+  for (const s of systems.value) {
+    if (!s.pkg_format) continue
+    const key = `${s.arch || 'loongarch64'}|${s.pkg_format}`
+    if (!m.has(key)) {
+      const [arch, pkg] = key.split('|')
+      m.set(key, { key, label: `${arch} · ${pkg}`, ids: [], items: [] })
+    }
+    const g = m.get(key)!
+    g.ids.push(s.system_id); g.items.push(s)
+  }
+  for (const g of m.values()) { g.ids.sort((a, c) => a - c); g.items.sort((a, c) => a.system_id - c.system_id) }
+  return [...m.values()].sort((a, b) => a.key.localeCompare(b.key))
+})
+function groupState(ids: number[], g: { ids: number[] }): 'full' | 'part' | 'none' {
+  const hit = g.ids.filter((x) => ids.includes(x)).length
+  return hit === 0 ? 'none' : hit === g.ids.length ? 'full' : 'part'
+}
+function toggleGroup(target: number[], g: { ids: number[] }): number[] {
+  const st = groupState(target, g)
+  const set = new Set(target)
+  if (st === 'full') g.ids.forEach((x) => set.delete(x))
+  else g.ids.forEach((x) => set.add(x))
+  return [...set]
+}
+function openVisible(row: any) {
+  visibleRow.value = row
+  try { visibleIds.value = row.visible_systems ? JSON.parse(row.visible_systems) : [] }
+  catch { visibleIds.value = [] }
+  visibleDlg.value = true
+}
+async function saveVisible() {
+  visibleSaving.value = true
+  try {
+    await api.post(`/admin/artifacts/${visibleRow.value.id}/visible-systems`,
+      new URLSearchParams({ visible_systems: visibleIds.value.length ? JSON.stringify([...visibleIds.value].sort((a, b) => a - b)) : '' }),
+      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+    ElMessage.success('适用系统已更新（视图随下次任务重建生效）')
+    visibleDlg.value = false
+    load()
+  } catch (e: any) { ElMessage.error(e?.response?.data?.detail || '保存失败') }
+  finally { visibleSaving.value = false }
+}
+
+// 批量适用系统（照 SkillLib：逐件各发一次，审计逐件可查）
+const bulkVisibleDlg = ref(false)
+const bulkIds = ref<number[]>([])
+const bulkSaving = ref(false)
+function openBulkVisible() {
+  if (!sel.value.length) { ElMessage.warning('先勾选要操作的件'); return }
+  bulkIds.value = []          // 默认空=需显式挑，防手滑把大批存量静默限缩
+  bulkVisibleDlg.value = true
+}
+async function applyBulkVisible() {
+  bulkSaving.value = true
+  const payload = bulkIds.value.length ? JSON.stringify([...bulkIds.value].sort((a, b) => a - b)) : ''
+  let ok = 0, fail = 0
+  for (const row of sel.value) {
+    try {
+      await api.post(`/admin/artifacts/${row.id}/visible-systems`,
+        new URLSearchParams({ visible_systems: payload }),
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+      ok++
+    } catch { fail++ }
+  }
+  bulkSaving.value = false
+  bulkVisibleDlg.value = false
+  ElMessage[fail ? 'warning' : 'success'](`批量适用系统：${ok} 件成功${fail ? `，${fail} 件失败` : ''}`)
+  load()
+}
 async function doBatch() {
   batchBusy.value = true
   try {
@@ -462,6 +605,14 @@ function fmtSize(b: number) {
 function sysName(id: number) {
   if (id === 0) return '通用（全系统）'
   return systems.value.find((s) => s.system_id === id)?.name || `#${id}`
+}
+// 适用系统列：解析 visible_systems 覆盖层 → 系统名列表（空=默认本池/通用）
+function applicableNames(row: any): string[] {
+  if (!row.visible_systems) return []
+  try {
+    const ids = JSON.parse(row.visible_systems)
+    return Array.isArray(ids) ? ids.map((id: number) => sysName(id)) : []
+  } catch { return [] }
 }
 function fmtEnv(raw: string, full = false) {
   if (!raw || raw === '{}') return '⚠ 上下文未知'
@@ -573,7 +724,7 @@ async function load() {
     if (search.value) params.search = search.value
     if (source.value) params.source = source.value
     if (kind.value) params.kind = kind.value
-    if (systemId.value) params.system_id = systemId.value
+    if (systemId.value) params.applicable_system = systemId.value   // 适用系统（可见性口径，含借入）
     // 货架 v3：后台单表=在架件（墓碑行查询不暴露 UI 的旧拍板不变）
     params.status = 'approved'
     if (shelf.value) params.shelf = shelf.value
@@ -597,7 +748,9 @@ async function loadDisk() {
 }
 async function loadSystems() {
   try {
-    const s: any = await api.get('/compile/options/systems')
+    // 12-16 改 /admin/systems（全字段含 pkg_format/arch）——原 /compile/options/systems
+    // 只回 id/name，致适用系统弹窗 archGroups 快捷组恒空（分组勾选失效根因）
+    const s: any = await api.get('/admin/systems')
     systems.value = s?.data || []
   } catch { systems.value = [] }
 }

@@ -3068,6 +3068,7 @@ async def list_artifacts(
     page_size: int = Query(20, ge=1, le=100),
     search: str = "",
     system_id: int | None = None,
+    applicable_system: int | None = None,
     kind: str = "",
     status: str = "",
     shelf: str = "",
@@ -3118,8 +3119,24 @@ async def list_artifacts(
         like = f"%{search.strip()}%"
         q = q.filter(or_(ArtifactIndex.name.ilike(like), ArtifactIndex.name_norm.ilike(like),
                          ArtifactIndex.source_task_key.ilike(like)))
-    if system_id:
-        q = q.filter(ArtifactIndex.system_id == system_id)
+    if system_id is not None:
+        q = q.filter(ArtifactIndex.system_id == system_id)   # 编译系统（归属）筛选；修 0 falsy 漏公共池
+    if applicable_system is not None:
+        # 适用系统（可见性）筛选：与 build_shelf_view 同口径——
+        # 本池件(无覆盖或覆盖含本系统) ∪ 公共池件(覆盖含本系统/无覆盖且glibc过) ∪ 跨池借入(覆盖含本系统)
+        from app.services.artifact_lib import _visible_override, _common_passes, system_baseline
+        _bl = system_baseline(db, applicable_system)
+        _all = q.all()
+        _keep_ids = []
+        for r in _all:
+            ov = _visible_override(r, applicable_system)
+            if r.system_id == applicable_system:
+                if ov is not False: _keep_ids.append(r.id)
+            elif r.system_id == 0:
+                if ov is True or (ov is None and _common_passes(r, _bl)): _keep_ids.append(r.id)
+            else:
+                if ov is True: _keep_ids.append(r.id)   # 跨池借入
+        q = q.filter(ArtifactIndex.id.in_(_keep_ids or [-1]))
     if kind:
         q = q.filter(ArtifactIndex.kind == kind)
     if status is not None and status != "":
@@ -3153,6 +3170,7 @@ async def list_artifacts(
         "id": r.id, "name": r.name, "name_norm": r.name_norm, "version": r.version,
         "system_id": r.system_id, "kind": r.kind, "origin": r.origin, "status": r.status,
         "audience": r.audience or "both",   # 货架v2：管理页用途下拉用
+        "visible_systems": r.visible_systems or "",   # 12-16 适用系统覆盖层（JSON 数组串，空=原行为）
         "git_src": _src.get(r.source_task_id),   # None=非git来源（upload/archive/存量）
         "source_task_key": r.source_task_key, "uploader": r.uploader, "build_env": r.build_env,
         "image": r.image, "cache_path": r.cache_path, "size_bytes": r.size_bytes,
@@ -3420,6 +3438,53 @@ async def set_artifact_audience(
               details=f"{old}→{audience}")
     db.commit()
     return ApiResponse(message="用途已更新")
+
+
+@router.post("/artifacts/{artifact_db_id}/visible-systems", response_model=ApiResponse)
+async def set_artifact_visible_systems(
+    artifact_db_id: int, request: Request,
+    visible_systems: str = Form(""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """12-16 适用系统覆盖层：在架件显式勾选可见系统（跨池借用），即时生效。
+    空串/空数组=清除覆盖恢复原分池/配给行为；显式列表=最高优先（压过 glibc/格式闸）。
+    视图每任务重建天然跟上；池 INDEX 即时重生成。审计留痕（改前→改后）。"""
+    from app.models import ArtifactIndex, TargetSystem
+    from app.services.artifact_lib import regenerate_index
+    raw = (visible_systems or "").strip()
+    ids: list = []
+    if raw:
+        try:
+            ids = json.loads(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="visible_systems 须为 JSON 数组")
+        if not isinstance(ids, list) or not all(isinstance(x, int) for x in ids):
+            raise HTTPException(status_code=400, detail="visible_systems 须为整数系统 ID 数组")
+        valid = {s.system_id for s in db.query(TargetSystem.system_id).all()}
+        bad = [x for x in ids if x not in valid]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"系统 ID 不存在: {bad}")
+    row = db.query(ArtifactIndex).filter(ArtifactIndex.id == artifact_db_id,
+                                         ArtifactIndex.deleted_at.is_(None)).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="账本行不存在")
+    old = row.visible_systems or ""
+    row.visible_systems = json.dumps(sorted(set(ids))) if ids else ""
+    # 刷新所有受影响池 INDEX：归属池 + 旧覆盖池 + 新覆盖池（借入目标池即时反映）
+    _pools = {row.system_id}
+    for _raw in (old, row.visible_systems):
+        try:
+            _pools.update(x for x in json.loads(_raw) if isinstance(x, int))
+        except (ValueError, TypeError):
+            pass
+    for _p in _pools:
+        regenerate_index(db, _p)
+    log_audit(db, user_id=current_user.user_id, action="artifact_visible_systems_changed",
+              target_type="artifact", target_id=row.id, target_key=row.name, request=request,
+              details=f"{old or '(原行为)'}→{row.visible_systems or '(原行为)'}")
+    db.commit()
+    return ApiResponse(message="适用系统已更新")
 
 
 @router.post("/artifacts/{artifact_db_id}/reject", response_model=ApiResponse)

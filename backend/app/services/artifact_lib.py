@@ -462,6 +462,16 @@ def regenerate_index(db, system_id: int) -> str:
         ArtifactIndex.cache_path != "",
         _ai_visible(),
     ).order_by(ArtifactIndex.hits.desc(), ArtifactIndex.created_at.desc()).all()
+    # 12-16 覆盖层同口径：本池件被借出(覆盖不含本系统)→剔；跨池借入(外池件覆盖含本系统)→补
+    rows = [r for r in rows if _visible_override(r, system_id) is not False]
+    _borrowed = db.query(ArtifactIndex).filter(
+        ArtifactIndex.system_id.notin_((system_id, COMMON_SYSTEM_ID)),
+        ArtifactIndex.deleted_at.is_(None),
+        ArtifactIndex.status.in_(("approved", "")),
+        ArtifactIndex.cache_path != "",
+        _ai_visible(),
+    ).all()
+    rows += [r for r in _borrowed if _visible_override(r, system_id) is True]
     d = shelf_dir(system_id)
     d.mkdir(parents=True, exist_ok=True)
     lines = ["# 复用库货架（平台自动生成，勿手改；缺依赖先查此表）",
@@ -477,7 +487,8 @@ def regenerate_index(db, system_id: int) -> str:
         except ValueError:
             tc = {}
         tc_txt = " ".join(f"{k}{v}" for k, v in tc.items()) or "⚠unknown"  # 全量（12-02 vllm 案：曾 [:4] 截断，numpy-ABI 等关键项被裁出 agent 视野）
-        lines.append(f"| {r.name_norm} | {r.name} | {r.version or '-'} | {r.kind} | "
+        _pfx = "借入·" if r.system_id != system_id else ""
+        lines.append(f"| {_pfx}{r.name_norm} | {r.name} | {r.version or '-'} | {r.kind} | "
                      f"{tc_txt} | {max(r.size_bytes, 0) // (1024 * 1024)}MB | "
                      f"{r.hits}用/{r.views or 0}览 | {r.source_commit[:24] or '-'} |")
     if not rows:
@@ -938,11 +949,27 @@ def _format_passes(row, fmt: str) -> bool:
     return bound is None or bound == fmt
 
 
-def _link_pool_into_view(db, pool_id: int, view: Path, baseline: str = "", fmt: str = "") -> int:
+def _visible_override(row, sid: int) -> "bool | None":
+    """12-16 适用系统覆盖层：显式勾选=最高优先（True/False），空=None=走原闸。
+    管理员显式判断压过 glibc/格式/分池——生死归管理员，平台标注不阻拦。"""
+    raw = (getattr(row, "visible_systems", "") or "").strip()
+    if not raw:
+        return None
+    try:
+        ids = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(ids, list) or not ids:
+        return None
+    return any(str(x) == str(sid) for x in ids)
+
+
+def _link_pool_into_view(db, pool_id: int, view: Path, baseline: str = "", fmt: str = "", sid: int = 0) -> int:
     """把某池（pool_id 含 COMMON=0）在架件硬链接进合并视图，保留 <norm>/<file> 相对结构。
     硬链接而非软链：容器内软链指向宿主机绝对路径=挂载面外死链；同盘 inode 跨 bind 有效。
     账本口径与 regenerate_index 一致（approved∪存量"" ∧未软删∧cache_path 非空）。
-    顺序约定：先 COMMON 后 system——同 norm+file 冲突时系统池 unlink 重链=系统件赢。"""
+    顺序约定：先 COMMON 后 system——同 norm+file 冲突时系统池 unlink 重链=系统件赢。
+    sid=目标系统（覆盖层判定用；公共池件的勾选列表对 sid 判定，非对 pool_id=0）。"""
     from app.models import ArtifactIndex
     n = 0
     rows = db.query(ArtifactIndex).filter(
@@ -952,10 +979,26 @@ def _link_pool_into_view(db, pool_id: int, view: Path, baseline: str = "", fmt: 
         ArtifactIndex.cache_path != "",
         _ai_visible(),
     ).all()
+    # 12-16 覆盖层（sid=目标系统）：显式勾选=最高优先，空=走原闸
+    # 系统池件：勾选不含本系统 → 剔（借给别处了）；公共池件无"本池"概念不此剔
+    if pool_id != COMMON_SYSTEM_ID:
+        rows = [r for r in rows if _visible_override(r, sid) is not False]
     if pool_id == COMMON_SYSTEM_ID:
-        rows = [r for r in rows if _common_passes(r, baseline)]   # 三层闸·配给过滤
+        # 公共池件：有显式列表→完全由列表定（True见/False剔，压过广播）；无→glibc 闸
+        rows = [r for r in rows if (_visible_override(r, sid) if _visible_override(r, sid) is not None
+                                    else _common_passes(r, baseline))]
     if fmt:
-        rows = [r for r in rows if _format_passes(r, fmt)]        # 交付矩阵·格式闸
+        rows = [r for r in rows if _visible_override(r, sid) is True or _format_passes(r, fmt)]
+    # 12-16 跨池借入：外池件显式勾选含本系统（仅 system 池调用时捞，公共池不借）
+    if pool_id != COMMON_SYSTEM_ID:
+        borrowed = db.query(ArtifactIndex).filter(
+            ArtifactIndex.system_id.notin_((pool_id, COMMON_SYSTEM_ID)),
+            ArtifactIndex.deleted_at.is_(None),
+            ArtifactIndex.status.in_(("approved", "")),
+            ArtifactIndex.cache_path != "",
+            _ai_visible(),
+        ).all()
+        rows += [r for r in borrowed if _visible_override(r, sid) is True]
     for r in rows:
         src = cache_root() / r.cache_path
         if not src.is_file():
@@ -990,8 +1033,8 @@ def build_shelf_view(db, system_id: int, container_work) -> Path:
     if view.is_dir():
         shutil.rmtree(view, ignore_errors=True)
     view.mkdir(parents=True, exist_ok=True)
-    _link_pool_into_view(db, COMMON_SYSTEM_ID, view, baseline, fmt)
-    _link_pool_into_view(db, int(system_id), view, baseline, fmt)
+    _link_pool_into_view(db, COMMON_SYSTEM_ID, view, baseline, fmt, sid=int(system_id))
+    _link_pool_into_view(db, int(system_id), view, baseline, fmt, sid=int(system_id))
     rows = db.query(ArtifactIndex).filter(
         ArtifactIndex.system_id.in_((COMMON_SYSTEM_ID, int(system_id))),
         ArtifactIndex.deleted_at.is_(None),
@@ -999,8 +1042,20 @@ def build_shelf_view(db, system_id: int, container_work) -> Path:
         ArtifactIndex.cache_path != "",
         _ai_visible(),   # 货架v2：视图 INDEX 与硬链接同闸（仅供下载件 AI 两见皆无）
     ).order_by(ArtifactIndex.hits.desc(), ArtifactIndex.created_at.desc()).all()
-    rows = [r for r in rows if r.system_id != COMMON_SYSTEM_ID or _common_passes(r, baseline)]
-    rows = [r for r in rows if _format_passes(r, fmt)]   # INDEX 与硬链接视图同闸（口径一致）
+    # 12-16 INDEX 与硬链接同口径：覆盖层（显式勾选压过旧闸）+ 跨池借入
+    _sid = int(system_id)
+    rows = [r for r in rows if r.system_id == COMMON_SYSTEM_ID or _visible_override(r, _sid) is not False]
+    rows = [r for r in rows if r.system_id != COMMON_SYSTEM_ID
+            or (_visible_override(r, _sid) if _visible_override(r, _sid) is not None else _common_passes(r, baseline))]
+    rows = [r for r in rows if _visible_override(r, _sid) is True or _format_passes(r, fmt)]
+    _borrowed = db.query(ArtifactIndex).filter(
+        ArtifactIndex.system_id.notin_((_sid, COMMON_SYSTEM_ID)),
+        ArtifactIndex.deleted_at.is_(None),
+        ArtifactIndex.status.in_(("approved", "")),
+        ArtifactIndex.cache_path != "",
+        _ai_visible(),
+    ).all()
+    rows += [r for r in _borrowed if _visible_override(r, _sid) is True]
     lines = ["# 复用库货架（平台自动生成，勿手改；缺依赖先查此表）",
              "# 行首带『通用』= 所有系统可用的工具母包（公共池）；其余为本系统已验证产物",
              f"# 共 {len(rows)} 件，按复用次数排列（同次数新件在前）；行多时工具可能截断显示，"
@@ -1017,7 +1072,7 @@ def build_shelf_view(db, system_id: int, container_work) -> Path:
         except ValueError:
             tc = {}
         tc_txt = " ".join(f"{k}{v}" for k, v in tc.items()) or "⚠unknown"  # 全量（12-02 vllm 案：曾 [:4] 截断，numpy-ABI 等关键项被裁出 agent 视野）
-        pool = "通用·" if r.system_id == COMMON_SYSTEM_ID else ""
+        pool = "通用·" if r.system_id == COMMON_SYSTEM_ID else ("借入·" if r.system_id != _sid else "")
         req = f" 需≥{r.glibc_requires}" if r.system_id == COMMON_SYSTEM_ID and r.glibc_requires else ""
         lines.append(f"| {pool}{r.name_norm} | {r.name} | {r.version or '-'} | {r.kind} | "
                      f"{tc_txt}{req} | {max(r.size_bytes, 0) // (1024 * 1024)}MB | "
