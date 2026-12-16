@@ -22,7 +22,12 @@ _clients: dict = {}   # docker_host -> DockerClient
 
 def client_for(host: str = ""):
     """按执行机取 docker 客户端（"" = 本机 from_env 单例走原路径）。
-    失败返回 None（调用方决定降级/报错），并把坏缓存踢出。"""
+    失败返回 None（调用方决定降级/报错），并把坏缓存踢出。
+    12-16 半开隧道案（firewalld reload 清 conntrack→TCP 静默坏死，
+    ping 走新连接是好的、开 channel 才炸）：
+    ① 缓存客户端做通道级真探（version() 开新 channel，ping 探不出）
+    ② paramiko keepalive 30s——死连接 90s 内两端自清，不留僵尸
+    ③ invalidate(host) 供调用方在 ChannelException 时强制弹缓存重建"""
     if not host:
         from app.services.docker_backend import get_docker_client
         return get_docker_client()
@@ -30,21 +35,50 @@ def client_for(host: str = ""):
         cli = _clients.get(host)
     if cli is not None:
         try:
-            cli.ping()
+            cli.api.version()   # 通道级真探：半开隧道在这里炸，ping 会漏
             return cli
         except Exception:
-            with _lock:
-                _clients.pop(host, None)
+            invalidate(host)
     try:
         import docker
         cli = docker.DockerClient(base_url=host)
-        cli.ping()
+        cli.api.version()
+        _set_ssh_keepalive(cli, host)
     except Exception as e:
         logger.warning("执行机连接失败 %s: %s", host, str(e)[:140])
         return None
     with _lock:
         _clients[host] = cli
     return cli
+
+
+def invalidate(host: str):
+    """强制弹出连接缓存（调用方捕获 ChannelException/SSHException 时调）。
+    下次 client_for 走重建路径。幂等，本机 host='' 无缓存可弹。"""
+    if not host:
+        return
+    with _lock:
+        cli = _clients.pop(host, None)
+    if cli is not None:
+        try:
+            cli.close()
+        except Exception:
+            pass
+        logger.info("执行机连接缓存已弹出（待重建）: %s", host)
+
+
+def _set_ssh_keepalive(cli, host: str):
+    """ssh:// 客户端的 paramiko transport 开 30s 心跳（best-effort，
+    docker-py 版本差异取不到 transport 就跳过——不阻断建连）。"""
+    if not host.startswith("ssh://"):
+        return
+    try:
+        t = getattr(getattr(cli.api, "_custom_adapter", None), "ssh_client", None)
+        tr = getattr(t, "_transport", None) or getattr(t, "get_transport", lambda: None)()
+        if tr is not None:
+            tr.set_keepalive(30)
+    except Exception:
+        pass
 
 
 def pick_executor(db, sys_arch: str, exclude_id: int = 0):

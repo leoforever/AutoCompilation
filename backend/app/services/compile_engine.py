@@ -75,6 +75,7 @@ class TaskState(TypedDict, total=False):
     container_work_dir: str
     host_log_path: str  # 宿主机 build.log 路径（兜底双写用）
     _matched_skills: list  # Skill 命中收口：agent 实际读取过的 SKILL.md 名（有序去重）
+    _ssh_retried: bool     # 12-16 半开隧道：stage3 ssh 通道异常重建重试过一次（防递归）
     build_logs: list
     current_attempt: int
     last_error: str
@@ -514,8 +515,23 @@ def stage3_create_container(state: TaskState, on_log: Optional[LogCallback] = No
         hc = container.exec_run(["echo", "hello"])
         if hc.exit_code != 0:
             raise RuntimeError("容器健康检查失败")
-        _log(state, "info", f"[阶段3] 容器健康检查通过", on_log)
+        _log(state, "info", "[阶段3] 容器健康检查通过", on_log)
     except Exception as e:
+        # 12-16 半开隧道案：ssh 通道异常先弹缓存重建重试一次再判死
+        # （_ssh_retried 防递归：重试路径再炸直接判死，不无限套娃）
+        _ehost = state.get("docker_host", "")
+        if _ehost and not state.get("_ssh_retried") and (
+                "ChannelException" in type(e).__name__ or "SSHException" in type(e).__name__
+                or "Connect failed" in str(e)):
+            try:
+                from app.services.executor_pool import invalidate, client_for
+                invalidate(_ehost)
+                if client_for(_ehost) is not None:
+                    state["_ssh_retried"] = True
+                    _log(state, "warn", f"[阶段3] ssh 通道异常，已重建连接重试: {str(e)[:100]}", on_log)
+                    return stage3_create_container(state, on_log)
+            except Exception:
+                pass
         state["status"] = TaskStatus.FAILED.value
         state["last_error"] = f"环境创建失败: {e}"
         _log(state, "error", state["last_error"], on_log)
