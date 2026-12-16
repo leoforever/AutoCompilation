@@ -60,12 +60,27 @@ g++ -std=c++2b -fsyntax-only -x c++ /dev/null 2>&1  # unrecognized → 最高 c+
 - C++ 标准按编译器分流：GNU<11 用 20，否则保持 23
 - 放宽后必须逐个 -fsyntax-only 验证实际缺口（§1 表），别假设"放宽就能编"
 
-## 4. 部署坑：devtoolset 产物 GLIBCXX 版本 > 系统库
+## 4. devtoolset-10 链接修复（8.4 打包缺陷，必治）
+
+症状：scl enable 后仍 `cannot find -lstdc++` + `cannot find /lib/libgcc_s.so.1 inside /`
+根因：①devtoolset-10-gcc-c++ 只带 header，libstdc++.so 软链指向运行时包（默认没装）→悬空
+②libgcc_s.so ld script 硬编码 /lib/libgcc_s.so.1，本系统只在 /usr/lib64/
+处置：
+```bash
+dnf -y install devtoolset-10-libstdc++ devtoolset-10-libstdc++-static devtoolset-10-libgcc
+D=/opt/rh/devtoolset-10/root/usr/lib/gcc/loongarch64-linux-gnu/10.3.1
+printf 'OUTPUT_FORMAT(elf64-loongarch)\nGROUP ( /usr/lib64/libgcc_s.so.1 %s/libgcc.a )\n' "$D" > /work/build/libfix/libgcc_s.so
+# 包装脚本 /work/build/cc/{gcc,g++,cc,c++}：exec devtoolset-10 真身 -L/work/build/libfix "$@"
+# PATH 前置，不动 /usr/bin，可随时弃用
+```
+
+## 5. 部署坑：devtoolset 产物 GLIBCXX 版本 > 系统库
 
 症状：`/lib64/libstdc++.so.6: version GLIBCXX_3.4.26 not found`
 根因：devtoolset-10 libstdc++.so.6.0.28 提供 3.4.26，系统 gcc8.3 配套只到 3.4.25
-修复（三选一）：
-1. 随包携带 libstdc++.so.6.0.28 + RPATH=$ORIGIN/../lib/private（patchelf 或链接期 -Wl,-rpath）
+修复（三选一；8.4 全仓无 patchelf 包——方案 1 用链接期 -Wl,-rpath，
+别指望事后 patchelf）：
+1. 随包携带 libstdc++.so.6.0.28 + RPATH=$ORIGIN/../lib/private（链接期 -Wl,-rpath）
 2. /etc/ld.so.conf.d/xxx-private.conf 指向私有库目录 + %post ldconfig（patchelf 无包时兜底）
 3. 静态链 libstdc++（-static-libstdc++，产物增大但零部署依赖）
 验证：LD_LIBRARY_PATH=/opt/rh/devtoolset-10/root/usr/lib 下跑 --version 先确认二进制本身没问题

@@ -11,9 +11,8 @@ description: |
 
 # ABI1.0 / rpm 4.14 打包特有坑（lns8 实测，新世界勿套）
 
-> 跨版本通用坑（%files 核 staged 实际布局、BuildRequires 别写占位值、Requires 包名
-> rpm -qf 反查、验证夹具三坑）见主篇 `generic/rpm-packaging`——但主篇 system_ids
-> 不含 16，本世界任务读不到主篇，故把通用条目也抄录在 §3 备查。
+> 跨版本通用坑主篇 `generic/rpm-packaging` 只适用新世界（openEuler/loongnix23+），
+> 本世界（lns8.4/ABI1.0）任务读不到它，故通用条目抄录在 §3 使本篇自足。
 > 案源：MySQL A4C61B/CBEDC8（12-15/16）+ redis/nginx/leveldb/ripgrep 四经典（12-16）。
 
 ## 1. spec 语法（rpm 4.14 严格，新世界 4.19 未验勿反推）
@@ -62,7 +61,7 @@ openssl1-libs 是 fedora/rhel9 命名；lns8 的 1.1.1g 由 **openssl-libs** 提
 ### 基础镜像缺 rpmbuild
 8.4 只带 rpm 查询工具 → dnf -y install rpm-build。环境普查清单含打包工具。
 
-## 3. 跨版本通用条目抄录（主篇不含 sid16，本世界自足）
+## 3. 跨版本通用条目抄录（主篇仅新世界可见，本世界自足）
 
 ### %files 必核 staged 实际布局
 cmake INSTALL_LAYOUT 默认 TARGZ（lib/ 非 lib64/）时按 RPM 布局假设写全落空。
