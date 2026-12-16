@@ -24,7 +24,7 @@ import time
 from typing import Any, Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.config import get_cfg
@@ -102,6 +102,46 @@ def is_transient_provider_error(e: Exception) -> bool:
     if isinstance(e, LlmStreamIdleTimeout):
         return True   # 11-24：假滴字挂起等同供应商抖——换槽重发整请求（consume 全量缓冲，无半截风险）
     return isinstance(e, (ConnectionError, TimeoutError))
+
+
+def is_input_overflow_error(e: Exception) -> bool:
+    """12-16 乙：输入超长 400（网关 'Range of input length should be [1, N]'）。
+    与一般 4xx 参数错不同——这不是参数写错，是上下文太大，截断旧消息即可恢复，
+    不该当'不可重试'杀任务。识别：400 + 消息含 input length/range/too long/context。"""
+    sc = getattr(e, "status_code", None)
+    if sc is None:
+        sc = getattr(getattr(e, "response", None), "status_code", None)
+    if sc != 400:
+        return False
+    msg = str(getattr(e, "message", "") or e).lower()
+    return any(k in msg for k in ("input length", "range of input", "too long",
+                                  "context length", "maximum context", "input is too"))
+
+
+def _emergency_trim(messages: list, keep_recent: int = 6) -> list:
+    """12-16 乙：输入超长时的紧急截断——保 system 头 + 最近 keep_recent 条，
+    丢弃中间旧消息，插一条说明占位。一次性救急（非常规压缩，常规压缩由
+    deepagents SummarizationMiddleware 在两轮间做；这里兜单轮暴涨漏压撞墙）。
+    保 tool_call/tool_result 配对：截断点若落在配对中间，向前扩到配对边界。"""
+    if len(messages) <= keep_recent + 2:
+        return messages   # 已经很短，截无可截——原样返回（重试仍可能失败，如实抛）
+    head = [m for m in messages[:2] if isinstance(m, SystemMessage)] or messages[:1]
+    tail = messages[-keep_recent:]
+    # 配对完整性：tail 首条若是 ToolMessage（有 tool_call_id），其对应 AIMessage
+    # 可能在被丢的中段——向前补到含该 tool_call 的 AIMessage，防孤儿 tool 结果
+    ids = {getattr(m, "tool_call_id", None) for m in tail if isinstance(m, ToolMessage)}
+    ids.discard(None)
+    if ids:
+        mid = messages[len(head):-keep_recent]
+        for i in range(len(mid) - 1, -1, -1):
+            m = mid[i]
+            tcs = getattr(m, "tool_calls", None) or []
+            if any(tc.get("id") in ids for tc in tcs if isinstance(tc, dict)):
+                tail = mid[i:] + tail
+                break
+    note = SystemMessage(content="[平台紧急截断] 上下文超模型输入上限，已丢弃较早的对话历史以恢复运行；"
+                                 "如需早期细节请查 build.log 或 get_task_ledger()。")
+    return head + [note] + tail
 
 
 def retry_after_seconds(e: Exception) -> Optional[float]:
@@ -647,7 +687,18 @@ class ThrottledChatModel(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         def _fn():
             return self.base_model._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        return self._call_with_throttle(_fn, self.slot)
+        try:
+            return self._call_with_throttle(_fn, self.slot)
+        except Exception as e:
+            if not is_input_overflow_error(e):
+                raise
+            trimmed = _emergency_trim(messages)
+            if len(trimmed) >= len(messages):
+                raise   # 截无可截，如实抛
+            self._llm_log(self.slot, f"输入超长400 → 紧急截断 {len(messages)}→{len(trimmed)} 条重发", "warning")
+            def _fn2():
+                return self.base_model._generate(trimmed, stop=stop, run_manager=run_manager, **kwargs)
+            return self._call_with_throttle(_fn2, self.slot)
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         """异步入口：reserve() 纯计算预约 + asyncio.sleep 等待——绝不在事件循环
@@ -656,20 +707,53 @@ class ThrottledChatModel(BaseChatModel):
         """
         async def _fn():
             return await self.base_model._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
-        return await self._call_with_throttle_async(_fn, self.slot)
+        try:
+            return await self._call_with_throttle_async(_fn, self.slot)
+        except Exception as e:
+            if not is_input_overflow_error(e):
+                raise
+            trimmed = _emergency_trim(messages)
+            if len(trimmed) >= len(messages):
+                raise
+            self._llm_log(self.slot, f"输入超长400 → 紧急截断 {len(messages)}→{len(trimmed)} 条重发", "warning")
+            async def _fn2():
+                return await self.base_model._agenerate(trimmed, stop=stop, run_manager=run_manager, **kwargs)
+            return await self._call_with_throttle_async(_fn2, self.slot)
 
     def _stream(self, messages, stop=None, run_manager=None, **kwargs):
         # consume=True：429 可能在 generator 迭代中途才抛（建连阶段拦不住），
         # 必须在消费侧整体重试（T2 实测坐实）；平台按 node 边界整段渲染，无 token 流损失
         def _fn():
             return self.base_model._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
-        return self._call_with_throttle(_fn, self.slot, consume=True)
+        try:
+            return self._call_with_throttle(_fn, self.slot, consume=True)
+        except Exception as e:
+            if not is_input_overflow_error(e):
+                raise
+            trimmed = _emergency_trim(messages)
+            if len(trimmed) >= len(messages):
+                raise
+            self._llm_log(self.slot, f"输入超长400 → 紧急截断 {len(messages)}→{len(trimmed)} 条重发", "warning")
+            def _fn2():
+                return self.base_model._stream(trimmed, stop=stop, run_manager=run_manager, **kwargs)
+            return self._call_with_throttle(_fn2, self.slot, consume=True)
 
     async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
         async def _fn():
-            return self.base_model._astream(messages, stop=stop, run_manager=run_manager, **kwargs)
+            return await self.base_model._astream(messages, stop=stop, run_manager=run_manager, **kwargs)
         # 流式 429 在迭代中途抛——异步同样消费式重试（与 _stream 对齐）
-        return await self._call_with_throttle_async(_fn, self.slot, consume=True)
+        try:
+            return await self._call_with_throttle_async(_fn, self.slot, consume=True)
+        except Exception as e:
+            if not is_input_overflow_error(e):
+                raise
+            trimmed = _emergency_trim(messages)
+            if len(trimmed) >= len(messages):
+                raise
+            self._llm_log(self.slot, f"输入超长400 → 紧急截断 {len(messages)}→{len(trimmed)} 条重发", "warning")
+            async def _fn2():
+                return await self.base_model._astream(trimmed, stop=stop, run_manager=run_manager, **kwargs)
+            return await self._call_with_throttle_async(_fn2, self.slot, consume=True)
 
     # ── 便捷：直接 invoke（QA/草稿走这条）──
     def invoke(self, input, config=None, *, stop=None, **kwargs):
