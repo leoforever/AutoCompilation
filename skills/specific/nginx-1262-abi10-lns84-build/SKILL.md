@@ -10,7 +10,7 @@ description: |
 ---
 
 > 通用件指针：环境普查见 `generic/abi10-toolchain`；spec 宏展开坑见
-> `generic/rpm-packaging`。本篇只留 nginx 特有配方。
+> `generic/rpm-packaging-abi10`。本篇只留 nginx 特有配方。
 > 案源：T-20261216044939-FAB571（success，阶段5=1610s，rpm+src.rpm+tar.gz 7 件）。
 
 ## 关键结论

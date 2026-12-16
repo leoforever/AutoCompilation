@@ -11,7 +11,7 @@ description: |
 ---
 
 > 通用件指针：rust 取货/专源配置见 `generic/abi10-toolchain` §3；
-> rpm %license/debug_package 见 `generic/rpm-packaging`。本篇只留 ripgrep 特有配方。
+> rpm %license/debug_package 见 `generic/rpm-packaging-abi10`。本篇只留 ripgrep 特有配方。
 > 案源：T-20261216044939-24CA23（success，阶段5=3238s，rg 二进制+rpm+Cargo.lock.patch 8 件）。
 
 ## 关键结论（旧世界 Rust 三大通用坑，全项目适用）

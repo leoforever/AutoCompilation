@@ -1,5 +1,5 @@
 ---
-name: gcc10-cpp20-gaps
+name: gcc10-cpp20-gaps-abi10
 type: layer1-infra
 allowed-tools: [execute, read_file]
 description: |

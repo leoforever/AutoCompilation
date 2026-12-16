@@ -10,7 +10,7 @@ description: |
 ---
 
 > 通用件指针：环境普查/工具缺失见 `generic/abi10-toolchain`；
-> rpm 语法/依赖包名见 `generic/rpm-packaging`。本篇只留 redis 特有配方。
+> rpm 语法/依赖包名见 `generic/rpm-packaging-abi10`。本篇只留 redis 特有配方。
 > 案源：T-20261216044939-20FA81（success，阶段5=2051s，产物 rpm+tar.gz 7 件）。
 
 ## 关键结论（先读）

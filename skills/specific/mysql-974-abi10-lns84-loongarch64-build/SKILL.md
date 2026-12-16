@@ -11,7 +11,7 @@ description: |
 ---
 
 > 通用件指针：工具链取货/链接修复/rpcgen 见 `generic/abi10-toolchain`；
-> GCC10 C++20 缺口见 `generic/gcc10-cpp20-gaps`；rpm 语法/布局见 `generic/rpm-packaging`。
+> GCC10 C++20 缺口见 `generic/gcc10-cpp20-gaps-abi10`；rpm 语法/布局见 `generic/rpm-packaging-abi10`。
 > 本篇只留 MySQL 9.7.4 特有的补丁清单、cmake 参数、打包布局。
 
 ## 简要场景

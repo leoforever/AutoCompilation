@@ -119,7 +119,7 @@ QtWebEngine/python 等专页）→ 进对应 ftp 目录验证。
 本篇原覆盖 node/go/rust/pypi/npm/electron/llvm，**未覆盖 C/C++ 编译器代际问题**：
 - 8.4 基础镜像**连 /usr/bin/gcc 都没有**（只带 libgcc），任何 C++ 任务第一步 `dnf -y install gcc gcc-c++`
 - 系统 gcc 8.3 / devtoolset-10 gcc 10.3 是老世界最高；要求 GCC≥11 的现代 C++23 工程
-  （MySQL 9.7.4 等）需走 `generic/gcc10-cpp20-gaps` 篇的垫片+放宽路线
+  （MySQL 9.7.4 等）需走 `generic/gcc10-cpp20-gaps-abi10` 篇的垫片+放宽路线
 - 自带 clang 仅 8.0.1，对要求 clang≥14 的工程不可用
 - **自编上游 gcc 12+ 不可行**：上游 loongarch64 后端产出新世界 ABI2.0 目标码，
   与老世界 glibc 2.28 / binutils 2.31 的 relocations/ELF flags 不兼容（代际冲突，非参数可修）
@@ -152,7 +152,7 @@ rpm2cpio gc.rpm | cpio -idm; cp usr/bin/rpcgen /work/build/cc/rpcgen
 
 ### devtoolset 产物部署坑（GLIBCXX 版本）
 devtoolset-10 编的 C++ 产物依赖 GLIBCXX_3.4.26，系统 libstdc++ 只到 3.4.25 → 裸跑挂。
-必须随包携带 libstdc++.so.6.0.28 + RPATH 或 ld.so.conf.d。详见 gcc10-cpp20-gaps §4。
+必须随包携带 libstdc++.so.6.0.28 + RPATH 或 ld.so.conf.d。详见 gcc10-cpp20-gaps-abi10 §4。
 
 ## 12-16 四经典项目实证增补（redis/nginx/leveldb/ripgrep 全 success）
 
@@ -166,7 +166,7 @@ devtoolset-10 编的 C++ 产物依赖 GLIBCXX_3.4.26，系统 libstdc++ 只到 3
 - **redhat-rpm-config 在 8.4 源里不存在**（RHEL8 惯例包名），不装也能 rpmbuild
 - 纯 C 工程（redis/nginx）系统 gcc 8.3 直接编，产物不链 libstdc++ → 本篇 devtoolset/
   GLIBCXX 节全不适用；C++11 老项目（leveldb）产物最高 GLIBCXX_3.4.21 也无需 devtoolset。
-  **只有 C++17/20/23 现代工程才需要 devtoolset-10+垫片路线**（见 gcc10-cpp20-gaps）
+  **只有 C++17/20/23 现代工程才需要 devtoolset-10+垫片路线**（见 gcc10-cpp20-gaps-abi10）
 
 ### 网络取货定式（四单一致实证）
 - git smart-http 长连接被断（submodule/clone 443 超时）但短 HTTPS 可达 →

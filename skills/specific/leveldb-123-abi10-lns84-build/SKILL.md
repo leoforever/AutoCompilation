@@ -11,7 +11,7 @@ description: |
 ---
 
 > 通用件指针：submodule tarball 取货/benchmark 架构分支见 `generic/abi10-toolchain`；
-> cmake 双树/debug_package 见 `generic/cmake-cpp` 与 `generic/rpm-packaging`。
+> cmake 双树/debug_package 见 `generic/rpm-packaging-abi10`（cmake-cpp 主篇新世界专用，本世界勿套）。
 > 案源：T-20261216044939-1758D2（success，阶段5=2779s，产物 10 件含 devel/static/util 子包）。
 
 ## 关键结论
