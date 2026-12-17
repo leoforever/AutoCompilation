@@ -54,6 +54,10 @@ logs/
 .env.compile
 .env.compile.swp
 
+# 一切备份件不入库（含密钥/内网信息，且均为临时物）
+*.bak
+*.bak.*
+
 # 例外：模板文件要提交
 !.env.compile.example
 
