@@ -47,9 +47,15 @@ description: |
 已 strip 产物或相对路径构建 → find-debuginfo 收集不到源 → Empty %files file 报错。
 `%global debug_package %{nil}`（代价：无 debuginfo 子包，记已知限制）。
 
-### build-id 与 devtoolset 包冲突
-rpm -ivh 报 file /usr/lib/.build-id/... conflicts with devtoolset-10-libstdc++
-→ rpm -ivh --replacefiles（或 spec %exclude .build-id）。新世界无 devtoolset 无此坑。
+### build-id 与 devtoolset 包冲突（12-16 fzf-1DAE39 实测更正）
+rpm -ivh 报 file /usr/lib/.build-id/... conflicts with devtoolset-10-libstdc++。
+**正解=spec 顶部 `%global _build_id_links none`**（源码级关注入，实测包内
+build-id 条目归 0）。⚠ %exclude /usr/lib/.build-id 与 %install 里 rm -rf
+都【无效】——rpm 4.14 的 build-id 链接不是 buildroot 产物，是 librpmbuild
+在 Processing files 阶段按 `%_build_id_links compat` 直接注入 payload 的
+（strings librpmbuild.so 见 /usr/lib/.build-id 常量实证），exclude/删
+buildroot 碰不到它。别在这上面烧考古时间。应急兜底才用 rpm -ivh
+--replacefiles（把冲突留给用户）。新世界无 devtoolset 无此坑。
 
 ### redhat-rpm-config 不存在
 RHEL8 惯例包名在 8.4 源里没有，不装也能正常 rpmbuild。

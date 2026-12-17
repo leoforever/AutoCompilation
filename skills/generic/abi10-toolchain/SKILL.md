@@ -42,6 +42,12 @@ tar -xzf go1.27.1.linux-loong64.tar.gz -C /usr/local   # 1.26/abi1.0/go1.26.4 �
 ```
 URL 必须走 `abi1.0/` 分支——同版本号取错分支=新世界件。
 GOPROXY=https://goproxy.cn,direct。
+Go 工程两条纪律（12-16 fzf-1DAE39 实测）：
+- **`go mod download` 不带 `all`**——all 会拉测试/工具链闭包，
+  往 go.sum 多写 h1: 行污染源码树（白写 patch 又回退重打包，
+  浪费 ~6min）；pristine go.sum 默认 readonly 模式即可构建。
+- `GOTOOLCHAIN=local` 显式设——go.mod 要求版本高于本地 go 时，
+  默认会自动去下载新工具链，老世界网络下必挂（报错还绕）。
 
 ## 3. Rust
 
