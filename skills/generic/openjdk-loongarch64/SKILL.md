@@ -28,7 +28,7 @@ aarch64/arm/ppc/riscv/s390/x86/zero，master 同）→ 两条路：
 **B 的性能实测锚点（12-18 容器）**：20M 次 sqrt 循环——loongson server run2=347ms
 （JIT 热身后），zero **180s 一轮没跑完**（>250 倍）；zero 版 javac 拖垮 bazel java
 工程构建（400s 超时中断）。Boot JDK 门槛：上游 `version-numbers.conf` 要 20/21 →
-零路线也要先有能跑的 21（取龙芯官方包，§3）。
+零路线也要先有能跑的 21（取龙芯官方包，§2）。
 
 ## 1. 路线 A：loongson 移植仓
 
@@ -40,7 +40,7 @@ tag:  jdk-21.0.9+10-ls-ga 形态——-ls-N=开发标/-ls-ga=发布标，与 ftp
       上游同步≈月度 Merge（21.0.13 已并入），port 基线落后 ftp 发布版约 4 个小版本正常
 ```
 
-构建：§3 配方**删 `--with-jvm-variants=zero`**（默认 server）；libpng LSX 坑 port 树
+构建：§2 配方**删 `--with-jvm-variants=zero`**（默认 server）；libpng LSX 坑 port 树
 已自带处置（Awt2dLibraries.gmk `-DPNG_LOONGARCH_LSX_OPT=0`），**别再打旧补丁**。
 超时 ≥6h（C1/C2/.ad 生成远多于 zero；zero 全程才 65min）。
 

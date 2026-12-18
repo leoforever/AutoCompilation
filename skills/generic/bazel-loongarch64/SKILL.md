@@ -27,8 +27,7 @@ bazel 及其规则生态按**平台白名单**放行，loongarch64 普遍缺席�
 | C 预编译 toolchain 断供 | remotejdk/llvm 无本架构件 → toolchain 全拒 | §3 |
 | D 构建 flag 与本机工具链不匹配 | gold 不存在、-Werror 排序、fission 注入 bfd 不认的选项 | §4 |
 
-加速项（非依赖项）：`/work/cache/` 若已有自举好的 bazel 或别人打好的 override 树可直接取，
-但**没有也要会从零造**——以下全部按无货架口径写。
+以下全部按从零口径写（取货动作本身平台 prompt 每单已注入，不重复）。
 
 ## 1. A 类：宿主 CPU 与平台表（platforms override 配方，逐字）
 
@@ -66,8 +65,9 @@ HOST_CONSTRAINTS = ['@platforms//os:linux', '@platforms//cpu:loongarch64']
 yq、rules_buf 的 buf、toolchains_llvm 的 clang、rules_rust 的 cargo-bazel、
 rules_foreign_cc 的预编译 cmake——实测 **loong64 全部 404**），三选一：
 
-1. **自建喂 override**（工具真需要时）：go 类工具用货架/官网 go 直接 `go build`
-   （yq 实例见 envoy 专篇 §5；纯 Go 无 C 依赖，~5min）。⚠ 钉版可能编不过——
+1. **自建喂 override**（工具真需要时）：go 类工具用任一可用的 loong64 go
+   （go.dev 官方有 loong64 构建；龙芯 ftp 件按 loongarch64-arch §5 挑轨）直接
+   `go build`（yq 实例见 envoy 专篇；纯 Go 无 C 依赖，~5min）。⚠ 钉版可能编不过——
    老版本依赖的 `golang.org/x/sys` 早于 loong64 支持（yq 4.24.4 即此例），
    **升到 x/sys ≥ v0.22 对应的工具版本**即可；
 2. **stub 空仓库**（fetch 期被 eager 求值但产物其实不用）：override 成一个空
@@ -129,7 +129,7 @@ aarch64/x86_64，loongarch64 落 default **空列表**——不报架构错，�
   模板丢弃分支里的 `static_assert(false)`（GCC 按标准必须检查，改
   `static_assert(sizeof(T)==0)`）。详见 envoy 专篇逐字例。
 
-## 5. bazel 本体自举（无货架件时 ~2h 全流程）
+## 5. bazel 本体自举（~2h 全流程）
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk      # bazel 7.x compile.sh 硬要 21
@@ -172,11 +172,13 @@ bazel 判定旧 server 存活 → `FATAL: Attempted to kill stale server ... did
    action_cache 保留，依赖不重编（实测恢复后 5min 回到断点）。
 **output_base 全程复用不清**是增量重编（几十分钟级全流程缩到 5-15min/轮）的唯一保障。
 
-## 7. 入库与 rpm 交付
+## 7. 交付纪律与 rpm 要点
 
-产物/补丁树**立刻**进 `/work/cache_out/`（平铺 + 同名 meta.json，toolchain 填实测值）——
-这是纪律不是路径依赖：本篇 §1-§5 的配方保证**没有货架也能从零重造**。
-rpm 要点：Requires 写 `java-21-openjdk-headless`（上游 fedora spec 的 1.8 是 2017 陈旧值）；
+**大工程边做边抢救中间产物**（bazel 二进制、rules 补丁树一旦产出立刻备份到交付/晋升位）
+——DD3A21 血泪：超时击毙时容器里 2h 自举产物全部陪葬，平台只带走了 BUILD_NOTES。
+本篇 §1-§5 的配方保证任何情况都能从零重造，备份只是省时间。
+rpm 要点：Requires 写 `java-21-openjdk-headless`（上游 fedora spec 的 1.8 是 2017 陈旧值；
+⚠ loongnix 23.2/23.3 源无此包名——目标系统缺时选件前先核 loongarch64-arch §6 基线表）；
 装 `/usr/bin/bazel`（上游 wrapper）+ 版本化真二进制 `bazel-{ver}-linux-loongarch64`；
 补全用 `scripts/generate_bash_completion.sh` 以新二进制生成；spec 前缀听上游默认
 （/usr/bin、/etc）。验证三件套：rpm 装临时 root / `--version` / cc+java 最小工程各

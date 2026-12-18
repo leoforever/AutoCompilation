@@ -6,7 +6,7 @@ description: |
   Envoy（envoyproxy/envoy，bazel 工程）loongarch64 源码构建与交付（从零全流程，
   不依赖任何预置件）。触发词：envoy、envoy-static、distroless、proxy_wasm、
   boringssl target.h、brotli model attribute、extensions_build_config、envoy 打包 rpm。
-  通用 bazel 生态坑先读 generic/bazel-loongarch64。
+  通用 bazel 生态坑先读 generic/bazel-loongarch64；架构事实见 generic/loongarch64-arch。
   来源：12-17 C476AA 单编译成功实测（3h50m，envoy-static 72MB+rpm，TLS/转发全验）。
 ---
 
@@ -15,8 +15,7 @@ description: |
 > 本篇=Envoy 工程自身的完整构建过程经验。通用类坑（platforms override、JDK toolchain、
 > foreign_cc、yq 自建方法、rc=36、两阶段调试）**只指路不重复**，看
 > `generic/bazel-loongarch64` §1-§6；此处只记 Envoy 特有的依赖树、源码修法与配方原件。
-> 若 `/work/cache/` 恰有前单产物（bazel 二进制、override 树 tar）可加速取用，
-> **但没有也按本篇从零走完全程**——以下即无预置件口径。
+> 以下即从零口径。
 
 ## 0. 开工判定
 
@@ -40,7 +39,8 @@ description: |
 #    （BiSheng 21.0.12）；裸系统 dnf -y install java-21-openjdk-devel
 # ② dnf -y install libstdc++-static jq   # Envoy 实测的两个增量依赖：
 #    libstdc++.a 供 --config=libstdc++ 静态链；jq 是构建脚本运行要
-# ③ yq 宿主件：按 generic §2 方法用 go 自建（配方见 §3 坑 13——注意钉版编不过）
+# ③ yq 宿主件：按 loongarch64-arch §5 取 loong64 go（go.dev 官方构建亦可），
+#    自建配方见 §2 yq 条（钉版 4.24.4 编不过，换 4.44.3）
 ```
 glibc 2.38 / gcc 12.3.1 / 32 核 / 254G 内存实测档位；`ld` 仅 ld.bfd（链接峰值
 RSS ~48GB，小内存机 OOM）。
@@ -71,8 +71,12 @@ override 树内容物与配方：
 - **io_bazel_rules_go**：0.60.0 树，`go/private/platforms.bzl` GOOS_GOARCH 加
   `("linux","loongarch64")`，另 `mode.bzl`/`sdk.bzl` 的平台 dict 各补 loong 条目
   （0.60.0 与自举链的 0.39.1 **不同版，别拿错树**）；
-- **yq**：目录=`yq` 二进制（自建，见 §3 坑 13）+ BUILD.bazel
-  `filegroup(name="yq", srcs=["yq"], visibility=["//visibility:public"])`；
+- **yq**：目录=`yq` 二进制 + BUILD.bazel
+  `filegroup(name="yq", srcs=["yq"], visibility=["//visibility:public"])`。
+  二进制用 go 自建：`git clone --branch v4.44.3 https://github.com/mikefarah/yq &&
+  go build -o yq ./cmd`（~16MB，纯 Go 无 C 依赖）。⚠ **勿用 Envoy 钉版 v4.24.4**——
+  其依赖 `golang.org/x/sys` 早于 loong64 支持（`undefined: Timespec`），
+  需 x/sys ≥ v0.22 对应的新版；fetch 期 @envoy_repo 直接 execute yq，缺它 WORKSPACE 即崩；
 - **stub-rust/pip/llvm**：空 `WORKSPACE`/`MODULE.bazel` + 一个空 `repository_rule` 宏——
   只为让 eager 求值通过（`bazel/dependency_imports_extra.bzl` 第一行就 load
   `@envoy_rust_crate_index//:defs.bzl`；toolchains_llvm 注册即拒 loong）；
@@ -93,8 +97,8 @@ override 树内容物与配方：
 
 两个 patch 原件：
 
-**bazel/brotli-loongarch64.patch**（loong gcc 支持 model 属性但只认 LP64 取值，
-`small` 是 x86 专属 → `invalid argument of 'model' attribute`）：
+**bazel/brotli-loongarch64.patch**（根因：loong gcc 支持 model 属性但只认 LP64 取值，
+x86 的 `small` 直接报错——通用事实见 loongarch64-arch §1）：
 ```diff
 --- a/c/common/platform.h
 +++ b/c/common/platform.h
@@ -105,9 +109,8 @@ override 树内容物与配方：
 ```
 
 **bazel/boringssl-loongarch64.patch**（target.h 架构枚举表缺 loong →
-`#error "Unknown target CPU"`；补一支走可移植 C——BoringSSL 无 loong asm，
-所有 .S 有 x86/aarch64 宏守卫；实测 `__uint128_t` 含除法可用，
-BORINGSSL_HAS_UINT128/BN_CAN_DIVIDE_ULLONG 成立）：
+`#error "Unknown target CPU"`，移植四件套第②件的标准补法见 loongarch64-arch §3；
+BoringSSL 无 loong asm → 走可移植 C，实测 `__uint128_t` 含除法可用）：
 ```diff
 --- a/include/openssl/target.h
 +++ b/include/openssl/target.h
