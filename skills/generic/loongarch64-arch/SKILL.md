@@ -22,7 +22,7 @@ description: |
 |---|---|---|
 | ELF 机器码 | `EM_LOONGARCH = 258` | 解 ELF 头/调试器/打包校验按此判架构 |
 | ABI | **LP64D**（硬浮点，双字对齐） | 加载器 `/lib64/ld-linux-loongarch-lp64d.so.1`；找 `/lib64/ld.so.1` 这类老别名的 abi1.0 时代件在新世界会"cannot execute: required file not found" |
-| 架构宏 | `__loongarch__`（总）/ `__loongarch_lp64`（LP64 判定）恒定义；`__loongarch_sx`（LSX 128b）/ `__loongarch_asx`（LASX 256b）随 `-mlsx=/-mlasx=` 定义（gcc-13.2 loongarch-c.cc 实测；**龙芯系发行版 gcc 默认开**） | 上游凡"有宏即开 SIMD/特化"的代码在龙芯默认工具链下都会误开（见 §3 第④件） |
+| 架构宏 | `__loongarch__`（总）/ `__loongarch_lp64`（LP64 判定）恒定义；`__loongarch_sx`（LSX 128b）/ `__loongarch_asx`（LASX 256b）随 `-mlsx=/-mlasx=` 定义——**是否默认开随发行版翻转**：新世界 23.3/Kylin 的 gcc 12.3 默认开（libpng 案根因），abi1.0 8.4 的 Loongson vec-fork gcc 8.3 默认关（12-18 双世界 `-dM -E` 实测） | 上游凡"有宏即开 SIMD/特化"的代码在新世界默认工具链下会误开（见 §3 第④件）；老世界反过来默认不开——**同一份代码两个世界的 SIMD 行为不一致**，别按本地默认推断 |
 | 代码模型 | `-mcmodel` 合法值：`extreme large medium normal tiny tiny-static`；**没有 x86 的 small/large** | loong gcc **支持** `model` 属性本身——按"GCC 有此属性就发 `model("small")`"探测的库（如 brotli）必炸 `invalid argument of 'model' attribute`，正确处置是加 `&& !defined(__loongarch__)` 关特化而非关属性 |
 | C 侧 64 位判定惯用法 | `defined(__loongarch_lp64)` → 定义 64-bit/指针 8 字节一族宏 | boringssl `target.h` 类"架构枚举表"照此补一支即可走可移植 C（龙芯无该库 asm 时功能完整、无加速） |
 
@@ -30,12 +30,13 @@ description: |
 
 - **32 个通用寄存器** R0-R31：R0 恒零、R1 固定栈指针（LP64D ABI，不同于 x86/ARM 约定——看任何移植的 prologue/帧布局先认这条）；参数 R4-R11，返回 R4。
 - **32 个 FP 寄存器同时作向量寄存器**：LSX 用其 128bit（16B = 4×32，槽数 4）、LASX 用其 256bit（32B = 8×32，槽数 8）。
-- ⚠ **编译宏 ≠ 运行期支持**：`__loongarch_sx/_asx` 反映的是**编译时指令集配置**（龙芯系
-  gcc 默认开），不代表目标机真有该硬件——老龙芯（3A4000/3A5000 等）无 LSX/LASX，
-  按宏直接开 SIMD 的产物在真机上可能 SIGILL。通用纪律：开加速前加运行期判定
-  **`getauxval(AT_HWCAP)` 查位**（⚠ 龙芯全在 AT_HWCAP，**没有 HWCAP2**——别套 ARM 习惯；
-  glibc-2.38/内核 uapi 双方言"must match the kernel's"），或维持"宁关不错"默认
-  （龙芯 JDK 后端 `UseLSX=false`、libpng/brotli 关特化都是这个逻辑的产物）。
+- ⚠ **编译宏 ≠ 运行期支持**：`__loongarch_sx/_asx` 反映的是**编译时指令集配置**
+  （且默认值随发行版 gcc 翻转，§1 宏表），不代表目标机真有该硬件——老龙芯
+  （3A4000/3A5000 等）无 LSX/LASX，按宏直接开 SIMD 的产物在真机上可能 SIGILL。
+  通用纪律：开加速前加运行期判定 **`getauxval(AT_HWCAP)` 查位**（⚠ 龙芯全在
+  AT_HWCAP，**没有 HWCAP2**——别套 ARM 习惯；glibc-2.38/内核 uapi 双方言"must
+  match the kernel's"；abi1.0 8.4 老内核同样发布，实测可读 0x1ffe），或维持
+  "宁关不错"默认（龙芯 JDK 后端 `UseLSX=false`、libpng/brotli 关特化都是这个逻辑的产物）。
 - **AT_HWCAP 位表**（内核 `arch/loongarch/include/uapi/asm/hwcap.h`，判特性按此查）：
   `CPUCFG(0) LAM(1) UAL(2) FPU(3) LSX(4) LASX(5) CRC32(6) COMPLEX(7) CRYPTO(8)
   LVZ(9) LBT_X86(10) LBT_ARM(11) LBT_MIPS(12) PTW(13) LSPW(14)`——LBT_* 即二进制
@@ -83,7 +84,7 @@ description: |
 | 组件 | 全功能下限 | 判据 |
 |---|---|---|
 | binutils | **≥2.41** | 2.41 树内 `include/elf/loongarch.h`、`bfd/elf64-loongarch.c`、`gas tc-loongarch.c`、ld 全建制；更早版本 loongarch ELF 重定位/属性有洞 |
-| gcc | **≥13.2**（最低 12.3） | 13.2 有完整 `config/loongarch`（loongarch.cc/-cpu.cc/-arch、la464.md、larchintrin.h 内建、`-march=la64/la464 -mtune -mfpu= -mlsx/-mlasx`）；12.3（23.3/Kylin 实况）可编但 la 系列选项/新 intrinsics 缺 |
+| gcc | **≥13.2**（最低 12.3） | 13.2 有完整 `config/loongarch`（loongarch.cc/-cpu.cc/-arch、la464.md、larchintrin.h 内建、`-march=la64/la464 -mtune -mfpu= -mlsx/-mlasx`）；12.3（23.3/Kylin 实况）可编但 la 系列选项/新 intrinsics 缺；abi1.0 8.4=Loongson vec-fork 8.3（有 -mlsx 无 -march=la64，12-18 实测） |
 | glibc | **≥2.38** | 2.38 起 loongarch sysdeps 成建制（hwcap/cpu-features/lp64） |
 | linux | ≥5.19（loongarch 并入主线） | hwcap uapi/proc ISA 自述在此之后 |
 
