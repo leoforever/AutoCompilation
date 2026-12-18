@@ -22,7 +22,7 @@ description: |
 |---|---|---|
 | ELF 机器码 | `EM_LOONGARCH = 258` | 解 ELF 头/调试器/打包校验按此判架构 |
 | ABI | **LP64D**（硬浮点，双字对齐） | 加载器 `/lib64/ld-linux-loongarch-lp64d.so.1`；找 `/lib64/ld.so.1` 这类老别名的 abi1.0 时代件在新世界会"cannot execute: required file not found" |
-| 架构宏 | `__loongarch__`（总）/ `__loongarch_lp64`（LP64 判定）/ `__loongarch_sx`（LSX 128b）/ `__loongarch_asx`（LASX 256b） | gcc **恒定义 `__loongarch_lp64` 和 `__loongarch_sx`**——上游凡"有宏即开 SIMD/特化"的代码在龙芯都会误开（见 §3 第④件） |
+| 架构宏 | `__loongarch__`（总）/ `__loongarch_lp64`（LP64 判定）恒定义；`__loongarch_sx`（LSX 128b）/ `__loongarch_asx`（LASX 256b）随 `-mlsx=/-mlasx=` 定义（gcc-13.2 loongarch-c.cc 实测；**龙芯系发行版 gcc 默认开**） | 上游凡"有宏即开 SIMD/特化"的代码在龙芯默认工具链下都会误开（见 §3 第④件） |
 | 代码模型 | `-mcmodel` 合法值：`extreme large medium normal tiny tiny-static`；**没有 x86 的 small/large** | loong gcc **支持** `model` 属性本身——按"GCC 有此属性就发 `model("small")`"探测的库（如 brotli）必炸 `invalid argument of 'model' attribute`，正确处置是加 `&& !defined(__loongarch__)` 关特化而非关属性 |
 | C 侧 64 位判定惯用法 | `defined(__loongarch_lp64)` → 定义 64-bit/指针 8 字节一族宏 | boringssl `target.h` 类"架构枚举表"照此补一支即可走可移植 C（龙芯无该库 asm 时功能完整、无加速） |
 
@@ -30,11 +30,17 @@ description: |
 
 - **32 个通用寄存器** R0-R31：R0 恒零、R1 固定栈指针（LP64D ABI，不同于 x86/ARM 约定——看任何移植的 prologue/帧布局先认这条）；参数 R4-R11，返回 R4。
 - **32 个 FP 寄存器同时作向量寄存器**：LSX 用其 128bit（16B = 4×32，槽数 4）、LASX 用其 256bit（32B = 8×32，槽数 8）。
-- ⚠ **编译宏 ≠ 运行期支持**：`__loongarch_sx`/`__loongarch_asx` 是 gcc 按指令集配置**恒定义**
-  的编译期宏，但老龙芯硬件（3A4000/3A5000 等）可能没有 LSX/LASX——按宏直接开 SIMD
-  的代码在真机上可能 SIGILL。通用纪律：开加速前加运行期判定
-  （`getauxval(AT_HWCAP2)` 查 lsx/lasx 位），或维持"宁关不错"默认（龙芯 JDK 后端
-  `UseLSX=false`、libpng/brotli 关特化都是这个逻辑的产物）。
+- ⚠ **编译宏 ≠ 运行期支持**：`__loongarch_sx/_asx` 反映的是**编译时指令集配置**（龙芯系
+  gcc 默认开），不代表目标机真有该硬件——老龙芯（3A4000/3A5000 等）无 LSX/LASX，
+  按宏直接开 SIMD 的产物在真机上可能 SIGILL。通用纪律：开加速前加运行期判定
+  **`getauxval(AT_HWCAP)` 查位**（⚠ 龙芯全在 AT_HWCAP，**没有 HWCAP2**——别套 ARM 习惯；
+  glibc-2.38/内核 uapi 双方言"must match the kernel's"），或维持"宁关不错"默认
+  （龙芯 JDK 后端 `UseLSX=false`、libpng/brotli 关特化都是这个逻辑的产物）。
+- **AT_HWCAP 位表**（内核 `arch/loongarch/include/uapi/asm/hwcap.h`，判特性按此查）：
+  `CPUCFG(0) LAM(1) UAL(2) FPU(3) LSX(4) LASX(5) CRC32(6) COMPLEX(7) CRYPTO(8)
+  LVZ(9) LBT_X86(10) LBT_ARM(11) LBT_MIPS(12) PTW(13) LSPW(14)`——LBT_* 即二进制
+  翻译扩展位（3A6000 系）。用户态速览入口：`/proc/cpuinfo` 的 `ISA:`（la64…）、
+  `PRID`/`Model Name`/`CPU Revision`/`FPU Revision`（与 QEMU la464 建模同一套编码）。
 - 移植树里 `slots_per_lsx_register=4 / lasx=8` 这类换算出现在任何管向量/浮点 spill 的代码（JIT、GC 帧、varargs），读到即知是 SIMD 宽度差异而非 bug。
 
 ## 3. "未枚举架构"移植四件套（方法论，语言无关）
@@ -72,7 +78,20 @@ description: |
 - 直觉陷阱：**无后缀 ≠ 更通用**，它是老基线。验法：`readelf -l <bin> | grep interpreter`（看加载器名）+ `objdump -T <bin> | grep -oE "GLIBC_[0-9.]+" | sort -V | tail -1`（看需求上限）；
 - 下载后与 `.md5sum` 配对核验（该 ftp 每个产物都提供）。
 
-## 6. 龙芯系发行版基线速查（12-17 容器实测）
+## 6. 工具链版本 → loongarch64 支持度锚点（12-18 源码实测）
+
+| 组件 | 全功能下限 | 判据 |
+|---|---|---|
+| binutils | **≥2.41** | 2.41 树内 `include/elf/loongarch.h`、`bfd/elf64-loongarch.c`、`gas tc-loongarch.c`、ld 全建制；更早版本 loongarch ELF 重定位/属性有洞 |
+| gcc | **≥13.2**（最低 12.3） | 13.2 有完整 `config/loongarch`（loongarch.cc/-cpu.cc/-arch、la464.md、larchintrin.h 内建、`-march=la64/la464 -mtune -mfpu= -mlsx/-mlasx`）；12.3（23.3/Kylin 实况）可编但 la 系列选项/新 intrinsics 缺 |
+| glibc | **≥2.38** | 2.38 起 loongarch sysdeps 成建制（hwcap/cpu-features/lp64） |
+| linux | ≥5.19（loongarch 并入主线） | hwcap uapi/proc ISA 自述在此之后 |
+
+> 用法：老系统（如 abi1.0 系 gcc 8）编 loongarch 相关新代码前对表；工具链报"不认识
+> 指令/属性/重定位类型"先核版本档位，再决定升级工具链（devtoolset/货架件）还是降级代码。
+> 发行版实况：23.3=12.3.0+2.41、Kylin V11=12.3.1+2.41（构建实测），均为各家现行基线。
+
+## 7. 龙芯系发行版基线速查（12-17 容器实测）
 
 | 系统 | glibc | 包系 | 语言生态缺口备注 |
 |---|---|---|---|

@@ -178,7 +178,7 @@ bazel 判定旧 server 存活 → `FATAL: Attempted to kill stale server ... did
 ——DD3A21 血泪：超时击毙时容器里 2h 自举产物全部陪葬，平台只带走了 BUILD_NOTES。
 本篇 §1-§5 的配方保证任何情况都能从零重造，备份只是省时间。
 rpm 要点：Requires 写 `java-21-openjdk-headless`（上游 fedora spec 的 1.8 是 2017 陈旧值；
-⚠ loongnix 23.2/23.3 源无此包名——目标系统缺时选件前先核 loongarch64-arch §6 基线表）；
+⚠ loongnix 23.2/23.3 源无此包名——目标系统缺时选件前先核 loongarch64-arch §7 基线表）；
 装 `/usr/bin/bazel`（上游 wrapper）+ 版本化真二进制 `bazel-{ver}-linux-loongarch64`；
 补全用 `scripts/generate_bash_completion.sh` 以新二进制生成；spec 前缀听上游默认
 （/usr/bin、/etc）。验证三件套：rpm 装临时 root / `--version` / cc+java 最小工程各
