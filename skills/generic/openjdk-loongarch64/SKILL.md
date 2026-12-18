@@ -41,8 +41,8 @@ tag:  jdk-21.0.9+10-ls-ga 形态——-ls-N=开发标/-ls-ga=发布标，与 ftp
 ```
 
 构建：§2 配方**删 `--with-jvm-variants=zero`**（默认 server）；libpng LSX 坑 port 树
-已自带处置（Awt2dLibraries.gmk `-DPNG_LOONGARCH_LSX_OPT=0`），**别再打旧补丁**。
-超时 ≥6h（C1/C2/.ad 生成远多于 zero；zero 全程才 65min）。
+已自带处置（Awt2dLibraries.gmk `-DPNG_LOONGARCH_LSX_OPT=0`），**别再打旧补丁**
+（3BDE1B 实测：路线 A 全程 37min，比 zero 单还快——耗时取决于核数/缓存，别背时间包袱）。
 
 ## 2. 路线 B：上游 zero 全配方（E7DCB2 实录）
 
