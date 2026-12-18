@@ -30,7 +30,11 @@ description: |
 
 - **32 个通用寄存器** R0-R31：R0 恒零、R1 固定栈指针（LP64D ABI，不同于 x86/ARM 约定——看任何移植的 prologue/帧布局先认这条）；参数 R4-R11，返回 R4。
 - **32 个 FP 寄存器同时作向量寄存器**：LSX 用其 128bit（16B = 4×32，槽数 4）、LASX 用其 256bit（32B = 8×32，槽数 8）。
-- ⚠ **SIMD 默认关是发行侧保守常态**：如龙芯 JDK HotSpot 后端 `UseLSX` 默认 false（globals_loongarch.hpp），开/关会改变寄存器分配与 spill 形态——"同版本二进制性能翻倍/奔溃"排查先核这类运行时开关；libpng/brotli 的处置（§3④）同理是"宁关不错"。
+- ⚠ **编译宏 ≠ 运行期支持**：`__loongarch_sx`/`__loongarch_asx` 是 gcc 按指令集配置**恒定义**
+  的编译期宏，但老龙芯硬件（3A4000/3A5000 等）可能没有 LSX/LASX——按宏直接开 SIMD
+  的代码在真机上可能 SIGILL。通用纪律：开加速前加运行期判定
+  （`getauxval(AT_HWCAP2)` 查 lsx/lasx 位），或维持"宁关不错"默认（龙芯 JDK 后端
+  `UseLSX=false`、libpng/brotli 关特化都是这个逻辑的产物）。
 - 移植树里 `slots_per_lsx_register=4 / lasx=8` 这类换算出现在任何管向量/浮点 spill 的代码（JIT、GC 帧、varargs），读到即知是 SIMD 宽度差异而非 bug。
 
 ## 3. "未枚举架构"移植四件套（方法论，语言无关）
@@ -49,6 +53,11 @@ description: |
 
 ## 4. 移植完成度评估法（拿到任何 port 树先做）
 
+- **改动位置预估（登记点盘点法）**：接到陌生的大 C 工程要加 loongarch 支持时，先
+  `grep -rln riscv --include=*.{c,h,build,txt} | 按目录聚类`——**已支持同代架构（riscv 最贴）
+  的分布 = 本项目需要动的位置全集**（实测样本：QEMU 约 14 处：target/、linux-user/、
+  tcg/、hw/、include/elf.h、meson/Kconfig；JDK 6 处：cpu/、os_cpu/、share 散点、
+  autoconf、SA、foreign/abi）。先盘点再动工，别编到哪算哪；
 - `git show --stat <initial-port-commit>`：改动面地图——理想分布 = 新增后端目录 + share 层**少量** `#ifdef` 接入 + 构建接线 2-3 文件 + 测试配套；share 层改动大=维护性差；
 - 数规模对照成熟后端：`.ad` instruct 数、stubGenerator intrinsics 数（JDK loongarch ≈603/4 vs aarch64 ≈636/3、riscv 0——同代全量移植）；
 - `grep` 已知坑名（config.guess 时间戳、目标架构 .S 源文件、平台枚举表）确认哪些已修——**port 树修过的坑，切源码即消失，别再打旧补丁**；
